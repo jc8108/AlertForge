@@ -251,7 +251,9 @@ Settings → IR Agent: add a client with its Rapid7 Organization API key (region
 - JSON key names are never redacted. A saved **Custom Find/Replace** list handles company names and codenames, applied before the detectors.
 - It's best-effort — review the output before sharing.
 
-**Text Tools** — tick operations and **Apply**: Base64 decode, from hex, URL decode, extract emails / IPs / file names and paths, remove extra whitespace, sort, remove duplicates (case-insensitive), defang. They always run in the same order (decode → extract → clean up → defang), and multiple extract options combine their results.
+**Text Tools** — tick operations and **Apply**: Base64 decode, from hex, URL decode, **UTC time to PT / MT / ET**, extract emails / IPs / file names and paths, remove extra whitespace, sort, remove duplicates (case-insensitive), defang. They always run in the same order (decode → extract → clean up → defang), and multiple extract options combine their results.
+
+**UTC time conversion** finds every timestamp in the text and shows it in Pacific, Mountain (Denver, which observes DST) and Eastern time. Formats read: ISO 8601 with any fraction or offset (`2026-11-30T09:08:47.6996324Z`, `2026-11-30 09:08:47`, `…-05:00`), US `11/30/2026, 9:08:47.699 AM` (Sentinel), `Nov 30, 2026 9:08:47 AM`, `30 Nov 2026 09:08:47 GMT`, and 10/13-digit epoch values on their own line. No zone means UTC. US daylight-saving rules are computed directly, so no time zone database is needed on Windows; this was checked against Python's `zoneinfo` for every hour around each change from 2020 to 2030. Sending text that is only timestamps to Text Tools runs the conversion automatically.
 
 ---
 

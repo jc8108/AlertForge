@@ -12,6 +12,7 @@ from parser_core import (
     text_tool_base64_decode, text_tool_hex_decode, text_tool_url_decode,
     text_tool_extract_emails, text_tool_extract_ips, text_tool_extract_paths, text_tool_remove_whitespace,
     text_tool_sort_alphabetically, text_tool_remove_duplicates, text_tool_defang,
+    text_tool_convert_utc, find_utc_timestamps, us_local_time,
     parse_json_blobs_verbose, virustotal_url, filled_fields_first, guess_text_tool, split_log_entries, get_path,
     find_misspelled_word_spans, spelling_suggestions,
     SEED_QUERY_TEMPLATES, LEGACY_SEED_QUERY_TEMPLATES, extract_ir_agent_summary, html_fragment_to_text, parse_ai_sections,
@@ -2138,5 +2139,28 @@ check("Entra profile: a Teams chat from another tenant names the external sender
       _teams.get("chat_external_user") == "Ext Person" and _teams.get("chat_external_upn") == "ext@fabrikam.example"
       and _teams.get("chat_external_domain") == "fabrikam.example" and _teams.get("chat_internal_user") == "Jane Doe"
       and _teams.get("chat_type") == "OneOnOne" and _teams.get("operation") == "ChatCreated")
+
+# Text Tools: UTC timestamps -> Pacific / Mountain / Eastern
+_out = text_tool_convert_utc("11/30/2026, 9:08:47.699 AM\n\n2026-11-30T09:08:47.6996324Z\n\n2026-11-30T18:46:28.000Z")
+check("convert_utc reads Sentinel's US format and ISO with 7- or 3-digit fractions",
+      _out.count("Pacific:  11/30/2026 1:08:47 AM PST") == 2 and "Pacific:  11/30/2026 10:46:28 AM PST" in _out
+      and "Mountain: 11/30/2026 11:46:28 AM MST" in _out and "Eastern:  11/30/2026 1:46:28 PM EST" in _out)
+check("convert_utc applies daylight saving and moves the date back when needed",
+      "Pacific:  7/3/2026 7:30:00 PM PDT" in text_tool_convert_utc("2026-07-04T02:30:00Z"))
+_spring = text_tool_convert_utc("2026-03-08T09:59:59Z 2026-03-08T10:00:00Z")
+check("convert_utc switches to daylight time exactly at 2:00 AM local",
+      "Pacific:  3/8/2026 1:59:59 AM PST" in _spring and "Pacific:  3/8/2026 3:00:00 AM PDT" in _spring)
+check("convert_utc: 'Nov 30, 2026 6:46:28 PM', epoch milliseconds and an explicit offset",
+      "10:46:28 AM PST" in text_tool_convert_utc("Nov 30, 2026 6:46:28 PM")
+      and "Eastern:  11/20/2026 10:08:47 PM EST" in text_tool_convert_utc("1795230527000")
+      and "Pacific:  11/30/2026 10:46:28 AM PST" in text_tool_convert_utc("2026-11-30T13:46:28-05:00"))
+check("convert_utc finds several timestamps inside other text, in order",
+      [o for o, _d in find_utc_timestamps("start 2026-11-30T18:46:28Z then 11/30/2026, 9:08:47 AM end")]
+      == ["2026-11-30T18:46:28Z", "11/30/2026, 9:08:47 AM"])
+check("convert_utc says so when there's no timestamp", text_tool_convert_utc("hello").startswith("[no timestamps found"))
+check("guess_text_tool: pasted timestamps are converted, a log line containing one is not",
+      guess_text_tool("2026-11-30T09:08:47.6996324Z") == "convert_utc"
+      and guess_text_tool("11/30/2026, 9:08:47.699 AM\n2026-11-30T18:46:28.000Z") == "convert_utc"
+      and guess_text_tool("user jdoe signed in at 2026-11-30T09:08:47Z") is None)
 
 print("\nALL TESTS PASSED")

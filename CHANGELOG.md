@@ -4,6 +4,7 @@ Newest version at the top. One short line per change — no need for detail,
 just enough for the team (and future you) to know what's different.
 
 ## Unreleased
+- Text Tools: "UTC Time to PT / MT / ET" converts every UTC timestamp in the text (ISO 8601 with any fraction or offset, Sentinel's 11/30/2026, 9:08:47.699 AM, "Nov 30, 2026 ...", epoch seconds/ms) to Pacific, Mountain and Eastern time with daylight saving. Highlighting a timestamp and choosing Send to Text Tools converts it straight away.
 - Entra profile: Teams chat events (e.g. ChatCreated from an external tenant) now parse the external sender (#chat_external_user, #chat_external_upn), their domain and tenant (#chat_external_domain, #chat_external_tenant), the internal user (#chat_internal_user, #chat_internal_upn), all members, the chat type and whether external users are present. Operation now also reads O365's "Operation" field.
 - Mappings path syntax: [Key!=value] (first entry that doesn't match), [Key=@other.path] (compare with another value from the same log) and [*] (every list item, for ::join_list).
 - Query tab: each value is now a clickable tab showing just its queries (before, clicking a value did nothing and every value's queries were drawn at once). Much quicker with several values: only the selected tab's queries are built, and query boxes start at their final height.

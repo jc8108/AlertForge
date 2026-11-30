@@ -1418,9 +1418,12 @@ class SOCNotesApp(tk.Tk):
         for key, var in self.texttool_vars.items():
             var.set(key == op)
         self._do_text_tools()
-        label = dict((k, l) for k, l, _f in TEXT_TOOL_OPERATIONS)[op].split(" (")[0]
-        self.texttool_status_var.set(f"Looked like {label.replace(' Decode', '')} - decoded it. "
-                                     "Change the operations and click Apply to do something else.")
+        if op == "convert_utc":
+            done = "Converted the time to Pacific, Mountain and Eastern."
+        else:
+            label = dict((k, l) for k, l, _f in TEXT_TOOL_OPERATIONS)[op].split(" (")[0]
+            done = f"Looked like {label.replace(' Decode', '')} - decoded it."
+        self.texttool_status_var.set(done + " Change the operations and click Apply to do something else.")
 
     def _send_to_query(self, entity):
         self._show_tab_by_id("query")
@@ -5194,8 +5197,9 @@ class SOCNotesApp(tk.Tk):
         op_row.add(ttk.Label(op_row, text="Operations", style="Section.TLabel"), padx=(0, 2))
         op_row.add(self._info_icon(
             op_row,
-            "Paste text, check one or more operations, and click Apply. Checked operations always "
-            "run in this order: decode (Base64/Hex/URL), then extract (Email/IP/File Path), then "
+            "Paste text, check one or more operations, and click Apply. UTC Time converts every "
+            "UTC timestamp to Pacific, Mountain and Eastern time. Checked operations always "
+            "run in this order: decode (Base64/Hex/URL) and time conversion, then extract (Email/IP/File Path), then "
             "clean up (whitespace/sort/dedupe), then Defang last - no matter which order you check "
             "them in. Checking several Extract options pulls each kind of value from the same input "
             "and combines the results.",

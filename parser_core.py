@@ -13,7 +13,7 @@ import json
 import os
 import re
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser as _HTMLParser
 from urllib.parse import unquote_plus as _url_unquote
 
@@ -1747,10 +1747,121 @@ def text_tool_defang(text):
     return text
 
 
+# ---- UTC timestamps -> US time zones ----
+# US daylight-saving rules are fixed by law (since 2007: second Sunday in
+# March 2:00 local to first Sunday in November 2:00 local), so they're
+# computed here rather than relying on a time zone database (Windows Python
+# has none without the extra tzdata package).
+
+US_ZONES = (  # name, standard UTC offset (hours), standard / daylight abbreviation
+    ("Pacific", -8, "PST", "PDT"),
+    ("Mountain", -7, "MST", "MDT"),
+    ("Eastern", -5, "EST", "EDT"),
+)
+_MONTHS = {m: i for i, m in enumerate(
+    ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"), 1)}
+
+
+def _nth_sunday(year, month, n):
+    first = datetime(year, month, 1)
+    return first + timedelta(days=(6 - first.weekday()) % 7 + 7 * (n - 1))
+
+
+def us_local_time(utc_dt, std_offset):
+    """(local datetime, is_daylight) for a naive UTC datetime in a US zone
+    with the given standard offset (hours)."""
+    y = utc_dt.year
+    dst_start = _nth_sunday(y, 3, 2) + timedelta(hours=2 - std_offset)        # 2:00 standard -> UTC
+    dst_end = _nth_sunday(y, 11, 1) + timedelta(hours=2 - (std_offset + 1))   # 2:00 daylight -> UTC
+    daylight = dst_start <= utc_dt < dst_end
+    return utc_dt + timedelta(hours=std_offset + (1 if daylight else 0)), daylight
+
+
+_TZ_OFFSET = r"(?P<tz>Z|UTC|GMT|[+-]\d{2}:?\d{2})?"
+_TIME = r"(?P<H>\d{1,2}):(?P<M>\d{2})(?::(?P<S>\d{2})(?:[.,](?P<F>\d+))?)?\s*(?P<ampm>[AaPp]\.?[Mm]\.?)?"
+_TS_PATTERNS = [
+    # 2026-11-30T09:08:47.6996324Z / 2026-11-30 09:08:47 / ...+00:00
+    re.compile(r"(?P<Y>\d{4})-(?P<mo>\d{1,2})-(?P<d>\d{1,2})[T ]" + _TIME + r"\s*" + _TZ_OFFSET),
+    # 11/30/2026, 9:08:47.699 AM (US month/day/year, as Sentinel shows it)
+    re.compile(r"(?P<mo>\d{1,2})/(?P<d>\d{1,2})/(?P<Y>\d{4}),?\s+" + _TIME + r"\s*" + _TZ_OFFSET),
+    # Nov 30, 2026 9:08:47 AM
+    re.compile(r"(?P<mon>[A-Za-z]{3})[a-z]*\.?\s+(?P<d>\d{1,2}),?\s+(?P<Y>\d{4}),?\s+(?:at\s+)?" + _TIME + r"\s*" + _TZ_OFFSET),
+    # 30 Nov 2026 09:08:47 GMT
+    re.compile(r"(?P<d>\d{1,2})\s+(?P<mon>[A-Za-z]{3})[a-z]*\.?\s+(?P<Y>\d{4}),?\s+" + _TIME + r"\s*" + _TZ_OFFSET),
+]
+
+
+def _ts_from_match(m):
+    g = m.groupdict()
+    month = int(g["mo"]) if g.get("mo") else _MONTHS.get((g.get("mon") or "").lower()[:3])
+    if not month:
+        return None
+    hour, minute, sec = int(g["H"]), int(g["M"]), int(g["S"] or 0)
+    ampm = (g.get("ampm") or "").replace(".", "").lower()
+    if ampm:
+        if not 1 <= hour <= 12:
+            return None
+        hour = hour % 12 + (12 if ampm == "pm" else 0)
+    try:
+        dt = datetime(int(g["Y"]), month, int(g["d"]), hour, minute, sec)
+    except ValueError:
+        return None
+    tz = (g.get("tz") or "").upper()
+    if tz and tz not in ("Z", "UTC", "GMT"):
+        sign = -1 if tz[0] == "-" else 1
+        digits = tz[1:].replace(":", "")
+        dt -= sign * timedelta(hours=int(digits[:2]), minutes=int(digits[2:]))   # to UTC
+    return dt
+
+
+def find_utc_timestamps(text):
+    """[(original text, naive UTC datetime)] for every timestamp found, in
+    order. Times without a zone are taken as UTC; an explicit offset
+    (+00:00, -05:00) is honored. A line that is only a 10- or 13-digit
+    number is read as epoch seconds / milliseconds."""
+    found = []
+    taken = []
+    for pat in _TS_PATTERNS:
+        for m in pat.finditer(text or ""):
+            if any(a < m.end() and m.start() < b for a, b in taken):
+                continue
+            dt = _ts_from_match(m)
+            if dt is not None:
+                found.append((m.start(), m.group(0).strip(), dt))
+                taken.append((m.start(), m.end()))
+    for m in re.finditer(r"(?m)^\s*(\d{10}|\d{13})\s*$", text or ""):
+        n = int(m.group(1))
+        dt = datetime(1970, 1, 1) + (timedelta(milliseconds=n) if len(m.group(1)) == 13 else timedelta(seconds=n))
+        found.append((m.start(), m.group(1), dt))
+    return [(orig, dt) for _pos, orig, dt in sorted(found, key=lambda t: t[0])]
+
+
+def _us_format(dt):
+    return f"{dt.month}/{dt.day}/{dt.year} {dt.hour % 12 or 12}:{dt.minute:02d}:{dt.second:02d} " \
+           f"{'AM' if dt.hour < 12 else 'PM'}"
+
+
+def text_tool_convert_utc(text):
+    """Every UTC timestamp in `text`, converted to Pacific, Mountain and
+    Eastern time (daylight saving applied), one block per timestamp."""
+    stamps = find_utc_timestamps(text)
+    if not stamps:
+        return "[no timestamps found - paste a date and time, e.g. 2026-11-30T09:08:47Z or 11/30/2026, 9:08:47 AM]"
+    blocks = []
+    for orig, dt in stamps:
+        lines = [f"{orig}  =  {_us_format(dt)} UTC"]
+        for name, offset, std, dst in US_ZONES:
+            local, daylight = us_local_time(dt, offset)
+            lines.append(f"  {name + ':':<10}{_us_format(local)} {dst if daylight else std}")
+        blocks.append("\n".join(lines))
+    return "\n\n".join(blocks)
+
+
 TEXT_TOOL_OPERATIONS = [
     ("base64_decode", "Base64 Decode (strip junk, drop NUL bytes)", text_tool_base64_decode),
     ("hex_decode", "From Hex Code", text_tool_hex_decode),
     ("url_decode", "URL Decode", text_tool_url_decode),
+    ("convert_utc", "UTC Time to PT / MT / ET", text_tool_convert_utc),
     ("extract_emails", "Extract Email Addresses", text_tool_extract_emails),
     ("extract_ips", "Extract IP Addresses", text_tool_extract_ips),
     ("extract_paths", "Extract File Names/Paths", text_tool_extract_paths),
@@ -1774,8 +1885,16 @@ def guess_text_tool(text):
         decodes to readable text - e.g. a PowerShell -EncodedCommand
         payload. Pure hex (a file hash) is never treated as Base64.
       - "url_decode" for text with %XX escapes.
+      - "convert_utc" for text that is only timestamps.
     Anything else returns None so nothing is guessed."""
     t = (text or "").strip()
+    stamps = find_utc_timestamps(t)
+    if stamps:
+        rest = t
+        for orig, _dt in stamps:
+            rest = rest.replace(orig, "", 1)
+        if not re.sub(r"[\s,;|()\[\]\"']", "", rest):
+            return "convert_utc"          # nothing but timestamps
     if _B64_ONLY_RE.fullmatch(t) and not _HEX_ONLY_RE.fullmatch(t):
         decoded = text_tool_base64_decode(t)
         if decoded and not decoded.startswith("[base64 decode error"):
