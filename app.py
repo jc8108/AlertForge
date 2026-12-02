@@ -35,7 +35,7 @@ from parser_core import (
     find_unresolved_tag_spans, remove_unresolved_tags, sanitize_text, SANITIZE_CATEGORIES, SANITIZE_CATEGORY_LABELS,
     TEXT_TOOL_OPERATIONS, apply_text_tools, virustotal_url,
     find_misspelled_word_spans, spelling_suggestions,
-    parse_ai_sections, filled_fields_first, guess_text_tool, split_log_entries,
+    parse_ai_sections, filled_fields_first, guess_text_tool, split_log_entries, check_output_before_copy,
     AI_TEXT_ITEMS, normalize_template_import,
 )
 import ai_providers
@@ -2683,10 +2683,32 @@ class SOCNotesApp(tk.Tk):
         self.parse_status_var.set("Analysis copied to clipboard.")
 
     def copy_output(self):
-        text = self.output_text.get("1.0", tk.END)
+        text = self.output_text.get("1.0", "end-1c")
+        issues = check_output_before_copy(text, self._known_tag_fields())
+        if issues:
+            listed = "\n".join(f"\u2022 {msg}" for msg, _spans in issues)
+            if not messagebox.askyesno(
+                    "Check Before Copying",
+                    f"Before this goes into a ticket:\n\n{listed}\n\nCopy anyway?", parent=self):
+                self._mark_copy_issues(issues)
+                self.parse_status_var.set("Not copied - the things to check are highlighted in the output.")
+                return
         self.clipboard_clear()
         self.clipboard_append(text)
-        self.parse_status_var.set("Output copied to clipboard.")
+        self.parse_status_var.set("Output copied to clipboard." + (" (copied with warnings)" if issues else ""))
+
+    def _mark_copy_issues(self, issues):
+        """Highlight what check_output_before_copy found and scroll to the first one."""
+        w = self.output_text
+        w.tag_remove("copy_check", "1.0", tk.END)
+        first = None
+        for _msg, spans in issues:
+            for start, end in spans:
+                w.tag_add("copy_check", f"1.0+{start}c", f"1.0+{end}c")
+                first = start if first is None else min(first, start)
+        w.tag_raise("unresolved_tag")
+        if first is not None:
+            w.see(f"1.0+{first}c")
 
     def export_output(self):
         text = self.output_text.get("1.0", tk.END)
@@ -4505,6 +4527,9 @@ class SOCNotesApp(tk.Tk):
                 "ai_redacted", font=self._unresolved_tag_font,
                 background="#ffa94d", foreground="#000000",
             )
+        # Lavender: what Copy Output's check found (repeated text, XXXX,
+        # REDACTED...) - cleared as soon as the output is edited.
+        self.output_text.tag_configure("copy_check", background="#c9b6ff", foreground="#000000")
 
     def _configure_sanitize_tag_style(self):
         """(Re)build the bold+green-highlight font/tag used to mark
@@ -4576,6 +4601,7 @@ class SOCNotesApp(tk.Tk):
         after each individually."""
         if not self.output_text.edit_modified():
             return
+        self.output_text.tag_remove("copy_check", "1.0", tk.END)
         self._highlight_unresolved_tags()
         self.output_text.edit_modified(False)
 

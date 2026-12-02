@@ -54,6 +54,12 @@ Every profile also fills a common baseline where it can — `user`, `domain`, `h
 
 - `#analysis` / `{analysis}` inserts whatever is in the Analysis box.
 - **Resolve #Tags** fills tags you typed directly into the output; **Remove Unresolved** deletes leftover placeholders.
+- **Copy Output** checks first (`check_output_before_copy` in `parser_core.py`) and, if anything turns up, lists it with **Copy anyway?**. It looks for:
+  - unfilled `#tag` / `{field}` / `[field]` placeholders (same rules as the yellow highlighting, so `#1234` and ticket numbers are ignored);
+  - `REDACTED`, `XXX…` and `<placeholder>` stand-ins (links in `<…>` are ignored);
+  - copy/paste artifacts: a paragraph that appears more than once (a whole template pasted twice is one warning), or a repeated sentence of 30+ characters.
+
+  Answering **No** leaves the clipboard alone and highlights the spots: repeats in lavender, unfilled values in yellow. The highlights clear as soon as the output is edited.
 - Unresolved placeholders in Analysis and Ticket Output are highlighted yellow as you type. Only recognized field names are flagged, so `#1234` or `[redacted]` are never mistaken for a broken tag.
 
 ### Spell-check

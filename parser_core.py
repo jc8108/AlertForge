@@ -877,6 +877,79 @@ def find_unresolved_tag_spans(text, known_fields):
     return spans
 
 
+def _norm_block(text):
+    return re.sub(r"\s+", " ", text).strip().lower()
+
+
+def check_output_before_copy(text, known_fields):
+    """Problems worth a second look before a write-up is copied into a
+    ticket. Returns a list of (message, [(start, end), ...]) - the spans
+    are where to highlight; empty list = nothing found.
+
+    Checks for:
+      - template placeholders that were never filled (#tag / {field} /
+        [field], same rules as the yellow highlighting);
+      - REDACTED (from Ask AI), XXXX and <placeholder> style stand-ins;
+      - copy/paste artifacts: a paragraph, line or sentence that appears
+        more than once (e.g. a template inserted twice).
+    """
+    text = text or ""
+    issues = []
+
+    spans = find_unresolved_tag_spans(text, known_fields)
+    if spans:
+        names = list(dict.fromkeys(text[a:b] for a, b in spans))
+        issues.append((f"Unfilled template values: {', '.join(names[:8])}"
+                       + (f" (+{len(names) - 8} more)" if len(names) > 8 else ""), spans))
+
+    for label, pattern in (
+        ("REDACTED placeholders still in the text (fill in the real value)", r"\bREDACTED\b"),
+        ("Placeholder text left in (XXXX)", r"\b[Xx]{3,}\b"),
+        ("Placeholder in angle brackets", r"<(?!https?:)[A-Za-z][\w .-]{0,40}>"),
+    ):
+        found = [(m.start(), m.end()) for m in re.finditer(pattern, text)]
+        if found:
+            sample = list(dict.fromkeys(text[a:b] for a, b in found))
+            issues.append((f"{label}: {', '.join(sample[:5])}", found))
+
+    # Repeated paragraphs (blank-line separated).
+    paragraphs = [(m.start(), m.end(), m.group(0)) for m in re.finditer(r"\S(?:.|\n(?!\s*\n))*", text)]
+    seen, dup_para_spans, first_dup = set(), [], None
+    for start, end, body in paragraphs:
+        key = _norm_block(body)
+        if len(key) < 15 or len(key.split()) < 2:
+            continue
+        if key in seen:
+            dup_para_spans.append((start, end))
+            first_dup = first_dup or body
+        else:
+            seen.add(key)
+    if dup_para_spans:
+        short = first_dup.strip().splitlines()[0]
+        short = f'"{short[:70]}{"..." if len(short) > 70 else ""}"'
+        n = len(dup_para_spans)
+        issues.append((f"Repeated paragraph: {short}" if n == 1 else
+                       f"{n} paragraphs appear more than once (pasted twice?), starting with {short}",
+                       dup_para_spans))
+
+    # Repeated lines / sentences outside the repeated paragraphs.
+    def inside_dup(a):
+        return any(s0 <= a < e0 for s0, e0 in dup_para_spans)
+    seen_s, reported_s = set(), set()
+    for m in re.finditer(r"[^.!?\n]+(?:[.!?]+|(?=\n)|$)", text):
+        body = m.group(0)
+        key = _norm_block(body)
+        if len(key) < 30 or inside_dup(m.start()):
+            continue
+        if key in seen_s and key not in reported_s:
+            reported_s.add(key)
+            lead = len(body) - len(body.lstrip())
+            issues.append((f'Repeated sentence: "{body.strip()[:70]}{"..." if len(body.strip()) > 70 else ""}"',
+                           [(m.start() + lead, m.end())]))
+        seen_s.add(key)
+    return issues
+
+
 def remove_unresolved_tags(text, known_fields):
     """Delete every unresolved #tag/{field}/[field] placeholder found by
     find_unresolved_tag_spans (e.g. a leftover '#analysis' the analyst

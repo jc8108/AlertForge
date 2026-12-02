@@ -59,6 +59,13 @@ This is where you work a single alert start to finish.
   be unneeded (e.g. a leftover #analysis tag from a template) instead of
   tracking them down by hand. When it looks right, click "Copy Output to
   Clipboard" and paste it into your ticketing system.
+- Copy Output checks the write-up first. If it finds unfilled template
+  values (#tags / {fields}), REDACTED from Ask AI, XXXX or <placeholder>
+  stand-ins, or text that appears twice (a template inserted twice, a
+  sentence pasted twice), a popup lists them and asks "Copy anyway?".
+  Choose No to leave the clipboard alone - the problems are highlighted in
+  the output (repeats in lavender, unfilled values in yellow) until you
+  edit it.
 - New Incident / Save Incident / Clear All: "Save Incident" stores
   everything (logs, analysis, output) so you can find it again later in
   the Incidents tab. "New Incident" starts completely fresh. "Clear All"

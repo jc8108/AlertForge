@@ -14,6 +14,7 @@ from parser_core import (
     text_tool_sort_alphabetically, text_tool_remove_duplicates, text_tool_defang,
     text_tool_convert_utc, find_utc_timestamps, us_local_time,
     parse_json_blobs_verbose, virustotal_url, filled_fields_first, guess_text_tool, split_log_entries, get_path,
+    check_output_before_copy,
     find_misspelled_word_spans, spelling_suggestions,
     SEED_QUERY_TEMPLATES, LEGACY_SEED_QUERY_TEMPLATES, extract_ir_agent_summary, html_fragment_to_text, parse_ai_sections,
     normalize_template_import, AI_TEXT_ITEMS, SEED_AI_PROMPTS,
@@ -2162,5 +2163,26 @@ check("guess_text_tool: pasted timestamps are converted, a log line containing o
       guess_text_tool("2026-11-30T09:08:47.6996324Z") == "convert_utc"
       and guess_text_tool("11/30/2026, 9:08:47.699 AM\n2026-11-30T18:46:28.000Z") == "convert_utc"
       and guess_text_tool("user jdoe signed in at 2026-11-30T09:08:47Z") is None)
+
+# check_output_before_copy: what Copy Output warns about
+_known = set(CANONICAL_FIELDS) | {"analysis", "chat_external_domain"}
+_ok = ("Our SOC detected suspicious chat requests for user Jane Doe ( jdoe@contoso.com ).\n\n"
+       "We have not seen chat requests from this domain ( fabrikam.example ) before.\n\nThank You\nSOC Team")
+check("copy check: a clean write-up passes", check_output_before_copy(_ok, _known) == [])
+check("copy check: ticket numbers and hashtags aren't flagged",
+      check_output_before_copy("Escalated per INC0012345, see #1234 and case #42.", _known) == [])
+_c = check_output_before_copy(_ok.replace("fabrikam.example", "#chat_external_domain"), _known)
+check("copy check: an unfilled template value is reported", len(_c) == 1 and "#chat_external_domain" in _c[0][0])
+_c = check_output_before_copy(_ok + "\n\n" + _ok, _known)
+check("copy check: a write-up pasted twice is one 'paragraphs appear more than once' warning",
+      len(_c) == 1 and "appear more than once" in _c[0][0] and len(_c[0][1]) == 3)
+_c = [m for m, _s in check_output_before_copy(
+    "Escalated per XXXXX. No further action required, determined to be a false positive.\n"
+    "User REDACTED. No further action required, determined to be a false positive. Kill <malicious process>.", _known)]
+check("copy check: XXXX, REDACTED, <placeholder> and a repeated sentence",
+      any("XXXX" in m for m in _c) and any("REDACTED" in m for m in _c)
+      and any("<malicious process>" in m for m in _c) and any("Repeated sentence" in m for m in _c))
+check("copy check: a link in angle brackets isn't a placeholder",
+      check_output_before_copy("See <https://evil.example/a> for details.", _known) == [])
 
 print("\nALL TESTS PASSED")
