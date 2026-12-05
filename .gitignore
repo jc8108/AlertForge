@@ -1,0 +1,22 @@
+# Per-analyst data and settings - never commit
+alertforge.db
+*.db
+app_settings.json
+
+# Build output
+build/
+dist/
+
+# Python
+__pycache__/
+*.pyc
+
+# Each plugin's own data (IR Agent clients, reports) - per analyst
+plugin_data/
+
+# Local diagnostics (not part of the app)
+debug_app.py
+
+# Drop-in plugins are yours - keep them out of this repo
+integrations/*
+!integrations/README.md
