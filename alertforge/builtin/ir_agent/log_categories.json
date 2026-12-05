@@ -1,0 +1,92 @@
+{
+  "_readme": [
+    "Which Rapid7 log sets each search category covers. Edit freely.",
+    "Names match Rapid7 log set names as shown in the InsightIDR console (case doesn't matter).",
+    "A log set may appear in more than one category.",
+    "Log sets listed in always_include are searched for every category; their events get their own short, lower-reliability summary in the report.",
+    "Any log set not listed anywhere is only searched when 'All' is chosen; the report lists it as not searched.",
+    "entity_defaults: which categories are pre-selected for each kind of entity. 'hostname/other' covers plain names like 'jdoe' or 'ws-0142', which could be either a user or a host.",
+    "Deliberately left out of every category (searched only under All): Endpoint Health, Audit Logs, Internal Logs -- agent health and Rapid7's own logs, not user/host activity."
+  ],
+  "always_include": [
+    "Raw Log",
+    "Unparsed Data"
+  ],
+  "categories": {
+    "user": {
+      "label": "User",
+      "logsets": [
+        "Ingress Authentication",
+        "SSO Authentication",
+        "Cloud Service Activity",
+        "Cloud Service Admin Activity",
+        "Active Directory Admin Activity",
+        "Asset Authentication",
+        "VPN Session",
+        "File Access Activity",
+        "File Modification Activity",
+        "Third Party Alert",
+        "Windows Event Log Deletion"
+      ]
+    },
+    "host": {
+      "label": "Host",
+      "logsets": [
+        "Asset Authentication",
+        "Firewall Activity",
+        "DHCP Lease",
+        "DNS Query",
+        "Virus Alert",
+        "Host To IP Observations",
+        "File Access Activity",
+        "File Modification Activity",
+        "Advanced Malware Alert",
+        "Third Party Alert",
+        "IDS",
+        "IDS Alert",
+        "Windows Event Log Deletion"
+      ]
+    },
+    "network": {
+      "label": "Network / IP",
+      "logsets": [
+        "Firewall Activity",
+        "DNS Query",
+        "DHCP Lease",
+        "Web Proxy Activity",
+        "VPN Session",
+        "Ingress Authentication",
+        "Host To IP Observations",
+        "IDS",
+        "IDS Alert"
+      ]
+    },
+    "process": {
+      "label": "Process",
+      "logsets": [
+        "Endpoint Activity"
+      ]
+    }
+  },
+  "entity_defaults": {
+    "IPv4": [
+      "network"
+    ],
+    "IPv6": [
+      "network"
+    ],
+    "email": [
+      "user"
+    ],
+    "domain user": [
+      "user"
+    ],
+    "hash": [
+      "process"
+    ],
+    "hostname/other": [
+      "user",
+      "host"
+    ]
+  }
+}

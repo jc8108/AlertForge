@@ -1,0 +1,406 @@
+ALERTFORGE - USER GUIDE
+=======================
+
+What this app is for
+---------------------
+AlertForge helps you triage an alert quickly: paste in the raw log, let it
+pull out the fields you care about (user, host, IPs, process, etc.), write
+your analysis, drop in an escalation or false-positive template already
+filled in with those fields, and copy the finished write-up into your
+ticketing system. It also keeps a searchable history of past incidents, a
+place for general notes/KB articles, a log sanitizer for sharing data
+externally, and a few quick text utilities.
+
+The app has 10 tabs across the top. Below is what each one does and how
+they fit together.
+
+
+1. INCIDENT WORKSPACE (your main triage screen)
+------------------------------------------------
+This is where you work a single alert start to finish.
+
+- Paste Logs: paste the raw log (JSON, KQL export, etc.) here and click
+  "Parse Logs." The app recognizes common Rapid7/Sentinel/Defender formats
+  and pulls out fields like user, host, IPs, process, command line, etc.
+  into the "Extracted fields" table below - fields that were found are
+  listed first, empty ones below them. Click any value in that table
+  to copy just that value to the clipboard. Any row whose value is a
+  plain IP address, a file hash (MD5/SHA1/SHA256), or contains a single
+  http(s) URL shows an underlined "VT" link in the third column - hover
+  it to preview the URL, click it to open a VirusTotal lookup for that
+  value/URL in your browser.
+- Profile dropdown (next to Parse Logs): defaults to "Auto-detect", which
+  is right almost always. If auto-detect ever picks the wrong profile
+  (or doesn't recognize a log yet), pick the correct one by name from
+  this dropdown and click Parse Logs again to force it. Resets to
+  Auto-detect whenever you start a New Incident.
+- More than one log for an alert? Click "+ Log" next to the Paste Logs
+  title for a second tab (up to 5) and paste the other log there; click
+  Log 1 / Log 2 to switch, and x to remove the one you're viewing. Each log
+  keeps its own text, Profile choice and Extracted Fields. Or paste them all
+  into one box and click Parse Logs - AlertForge notices several logs and
+  offers to split them into tabs. Templates fill from the log you're
+  viewing; Ask AI, Query > From Workspace and Save Incident include all of
+  them, and a saved incident reopens with every tab.
+- Analysis: type your free-form write-up of what you found. A #tag,
+  {field}, or [field] placeholder typed here that isn't resolvable yet is
+  highlighted in yellow too, same as in Ticket output below.
+- Template: pick an escalation or false-positive template from the
+  dropdown and click "Insert Filled Template" - it drops the template
+  into the output box with the extracted fields already filled in.
+- Insert buttons: instead of (or in addition to) a template, you can
+  insert just your Analysis text, a plain summary of the Extracted
+  Fields, or the Raw Log itself into the output box.
+- Ticket output: this is your final write-up, assembled piece by piece
+  from the buttons above. Anything still unresolved (a placeholder like
+  #source_ip that didn't have a value) is highlighted in yellow so you
+  don't miss it - click "Resolve #Tags in Output" to try filling those in
+  again, or "Remove Unresolved Tags" to just delete any that turned out to
+  be unneeded (e.g. a leftover #analysis tag from a template) instead of
+  tracking them down by hand. When it looks right, click "Copy Output to
+  Clipboard" and paste it into your ticketing system.
+- New Incident / Save Incident / Clear All: "Save Incident" stores
+  everything (logs, analysis, output) so you can find it again later in
+  the Incidents tab. "New Incident" starts completely fresh. "Clear All"
+  wipes the boxes but keeps you attached to whatever incident is loaded.
+- Analysis has live spell-check: a misspelled word gets a colored
+  underline shortly after you type it. Right-click an underlined word for
+  suggestions, or "Add to Dictionary" to permanently allowlist it (a
+  product name, internal codename, etc.).
+
+Typical flow: paste log -> Parse Logs -> write Analysis -> Insert Filled
+Template -> Copy Output to Clipboard -> paste into ticket -> Save Incident.
+
+
+2. TEMPLATES
+-------------
+One library for all the reusable text in AlertForge: ticket write-ups
+(ESC / FP), the queries used by the Query tab
+(Query - KQL / Query - LEQL), and the prompts used by the Ask AI tab (AI
+Prompt, plus two AI Instruction entries).
+
+- Filter the list (All / ESC / FP / Query / AI), pick
+  an item, and it loads into the editor on the right. The fields above the
+  editor change with the type: Alert Type for ticket templates, Profile
+  for queries (which log type it applies to, or Generic for any), and a
+  "structured answer" checkbox for AI prompts.
+- AI Prompt = a starting question for the Ask AI tab. Write it generically
+  (no real names/IPs) - it's sanitized before sending like everything else.
+- AI Instruction = the wording Ask AI opens every conversation with
+  ("AI header") and the answer layout used by structured prompts ("AI
+  structured answer format"). You can edit these, but keep the header's
+  note that sensitive values appear as REDACTED, and keep the five
+  headings in the answer format if you want Ask AI's "insert just the
+  verdict / next steps" to keep working. "Restore Default" undoes your
+  changes; these two can't be deleted.
+- A template body can use two kinds of placeholder (ticket templates and
+  queries):
+    {field}   shows [field] if that field wasn't found in the log - use
+              this for things that really need a value.
+    #field    an inline tag, e.g. "login from #source_ip" - if the field
+              isn't available it's just left as plain text, so a '#' you
+              type normally is never mistaken for a placeholder.
+- New / Delete / Export / Import let you create items, remove old ones, or
+  share them with another analyst as one JSON file covering every type.
+  Select specific rows before Export to share just those; with nothing
+  selected it exports everything. Importing asks before overwriting
+  anything that already exists.
+- An existing item can only switch type within its own kind (Escalation <->
+  False Positive, KQL <-> LEQL). To change kinds, make a new one.
+- Click "Save" after editing.
+
+
+3. QUERY
+--------
+Ready-to-copy Sentinel KQL and Rapid7 LEQL queries for a user, host, IP,
+hash, domain or URL.
+
+- Add a value:
+  - Right-click it anywhere in AlertForge (a parsed field in Workspace,
+    selected text, an Investigate result) and choose Send to Query.
+  - Or type/paste it in the box at the top and press Enter. AlertForge
+    guesses the type; if the guess is wrong (a plain name that's really a
+    host), pick the type from the dropdown and click Add.
+  - From Workspace adds every user, host, IP and hash from the log you
+    parsed in the Workspace tab.
+- Every query that fits the value is listed, already filled in. Each value
+  gets its own tab under the Look up box (e.g. the user and their sign-in
+  IP); click a tab to see its queries. Remove one with its x, or Clear All.
+  Sending a value that already has a tab just switches to it.
+- Show All / KQL / LEQL, or type in Filter (e.g. "signin") to narrow the
+  list. Click Copy (or double-click the query) to copy it.
+- LEQL labels name the Rapid7 log set to run the query against, in
+  brackets, e.g. "Sign-ins [Ingress Authentication]". Field names differ
+  between log sets, so always read a query before running it.
+- Queries come from the Templates tab (Type: Query - KQL / Query - LEQL);
+  Edit Queries jumps there. A query is listed for a value when that value
+  fills at least one of its placeholders - {user}, {username}, {email},
+  {host}, {ip}, {hash}, {sha256}, {domain}, {url}, {value} and a few more
+  (hover the (i) in the Templates editor for the full list).
+- If a query also needs something the value can't supply (for example a
+  #parent_process, or an {ip} when you sent a host), it's still listed:
+  the missing part is highlighted in yellow and named next to the title,
+  so you can fill it in by hand after copying.
+- Upgrading from an older version? The new starter queries are added
+  automatically the first time you open it. Old starter queries you never
+  edited are replaced; anything you wrote or changed is kept.
+
+
+4. INVESTIGATE
+----------------
+Searches a client's Rapid7 InsightIDR logs for an entity and shows an
+executive summary of what it found. (This is IR Agent, now built into
+AlertForge - you no longer need to start IR Agent separately.)
+
+- One-time setup: Settings > IR Agent. Add each client with its Rapid7
+  Organization API key (region and Org ID are found automatically), or
+  click "Import from IR Agent Folder..." to bring over the clients you
+  already had in IR Agent. Keys are kept in Windows Credential Manager.
+- Pick a client and enter an entity: an IP, email, username, hostname or
+  file hash. Quicker: right-click a value anywhere in AlertForge and choose
+  "Send to Investigate" - it fills the entity and the search type for you,
+  and selects the most likely client. The guess comes from your past
+  searches (where that user, IP, host, email domain or host name prefix
+  turned up), the client's name appearing in an email domain or host name,
+  and - only if nothing else matches - the alert open in Workspace. When
+  it isn't sure it leaves the client as it was. Always check the client
+  before Run Search. Turn it off in Settings > IR Agent.
+- Search: User, Host, Network / IP or Process decides which Rapid7 log sets
+  are searched, and is picked automatically from the entity. Change it if
+  you need to; tick more than one to combine them, or All for everything.
+  Process is endpoint process data - very high volume, and Rapid7 only
+  keeps it for 7 days. Raw / unparsed logs are always included.
+- Pick a time range (3/7/14/30 days, or Custom with your own UTC start and
+  end), then Run Search. Progress shows as each batch of log sources
+  finishes; Cancel stops the search. You can keep working in other tabs.
+- When it finishes: the Executive Summary (Copy, or Insert into Analysis /
+  Output), Open Full Report (the complete HTML report), and Entities Found
+  - every IP, email, user and host in the matching events. Right-click any
+  of them to search it next, look it up on VirusTotal, or copy it.
+- Open Client Report gives you the Account Activity Summary: everything the
+  account did across all data sources in the period - sign-ins and where
+  they came from, email read, sent and deleted, mailbox rule changes, files
+  opened, downloaded and shared, changes to the account, notable events and
+  associated entities (sign-in IPs, senders of blocked mail). It shows what anyone using
+  the account could have done, in plain language, without raw logs or log
+  source names. Use your browser's Print to save it as a PDF.
+
+
+5. ASK AI
+----------
+Ask a question about a sanitized incident using Anthropic, OpenAI, or a
+locally hosted model - whichever you've configured in Settings > AI.
+
+- One-time setup is in Settings > AI: pick a provider and enter its API key
+  (Anthropic/OpenAI) or local server address (Ollama/compatible). Choosing
+  Anthropic or OpenAI sends your sanitized request to that company's
+  servers; Local keeps everything on this machine.
+- Your API key is saved in Windows Credential Manager under your own
+  Windows sign-in - not in the app folder - so copying or uploading the
+  folder doesn't copy your key. Every analyst enters their own key.
+- Check which context to include: the current incident's logs & analysis,
+  parsed alert fields, and/or the last Investigate tab Executive Summary
+  (greyed out until you've run a search there).
+- Pick a starter prompt (Triage this alert, Summarize this incident,
+  Identify IOCs, Suggest next steps, ...) or just type your own question.
+  The prompts - and the opening instruction wording - are edited in the
+  Templates tab (Type: AI Prompt / AI Instruction), where you can also
+  add your own.
+- Click "Build Request" - this assembles everything into the box below,
+  already run through the same sanitization as the Sanitize tab.
+  Review it (and edit it if you want) before sending anything.
+- "Send to AI" sends exactly what's in that box - nothing more, nothing
+  you haven't already seen. The answer appears in the Conversation box
+  below.
+- Follow-ups: type your next question and click "Build Follow-up", review,
+  and send. It continues the same conversation, so the AI remembers
+  earlier answers - but every message re-sends the earlier ones, so on
+  Anthropic/OpenAI each follow-up costs a bit more than the last (the
+  token estimate next to "Conversation" shows the size). "New
+  Conversation" starts over; loading a different incident does too.
+- "Triage this alert" template: asks for a fixed layout (Verdict,
+  Confidence, Evidence, Gaps, Next steps). The Insert dropdown can then
+  take just the verdict + evidence, or just the next steps.
+- Under the conversation: "Insert into Analysis" (adds it to the end of
+  your Analysis, labeled as an AI draft), "Insert into Output" (adds it
+  to the end of the ticket write-up), "Save as Note", and "Copy to
+  Clipboard". Inserts never overwrite what's already there.
+- The AI only saw sanitized text, so its answers may say REDACTED where a
+  real user, IP or host belongs. Inserted REDACTED words are highlighted
+  in orange - replace them with the real values before using the text.
+
+
+6. INCIDENTS
+-------------
+Your history of every saved incident.
+
+- Search by keyword, filter by Status, and double-click (or "Load
+  Selected") to bring an incident back into the Workspace tab exactly as
+  you left it.
+- "Rename Selected" gives it a more memorable title (e.g. a ticket
+  number) without touching its contents.
+- "Set Status" + "Apply Status" lets you triage several selected
+  incidents at once (e.g. mark them Closed).
+- "Delete Selected" removes an incident for good.
+
+
+7. NOTES
+---------
+A general-purpose place for anything that isn't tied to one specific
+incident - KB articles, saved hunting queries, reference info, this guide,
+etc.
+
+- Search checks both title and body, so searching something like a
+  Windows event code finds any note that mentions it, not just ones
+  titled that way. Open a matching note (or hit Search again while one's
+  already open) and every occurrence of your search term is highlighted
+  in orange right in the note, with the view jumped straight to the
+  first hit - no need to re-read the whole note to find it.
+- New Note / Delete / Export / Import work like the other tabs.
+- The small toolbar above the editor (B / I / U / S / Heading / Clear
+  Formatting) lets you bold, italicize, underline, strike through, or
+  add a heading to selected text.
+- Notes autosave when you switch to a different note or leave the tab, so
+  you don't need to remember to click Save Note constantly - though the
+  button is there too.
+
+
+8. SANITIZE LOGS
+-----------------
+Strips sensitive values out of a log before you paste it somewhere
+outside the team (a vendor ticket, a chat, etc.).
+
+- Check which categories to detect (IPs, hostnames, accounts, etc.),
+  paste the log, and click "Sanitize." Every matched value is replaced
+  with the plain word REDACTED, and exactly what changed is highlighted
+  in green in the output so you can review it before sharing.
+- "Custom Find/Replace" at the bottom lets you save your own keyword ->
+  replacement pairs (company names, internal codenames, etc.) that the
+  built-in categories wouldn't know to catch. These are saved and reused
+  every time, and always applied before the category-based scanning.
+- This is heuristic/best-effort - always give the output a quick look
+  before sending it anywhere.
+
+
+9. TEXT TOOLS
+--------------
+A scratch pad of quick text operations, unrelated to structured log
+parsing - handy for digging into a suspicious blob of text.
+
+- Check one or more operations (Base64 Decode, From Hex Code, URL Decode,
+  Extract Email Addresses, Extract IP Addresses, Remove Extra Whitespace,
+  Sort Alphabetically, Remove Duplicates, Defang URLs/IPs), paste your
+  text, and click "Apply."
+- Checked operations always run in the same sensible order - decode
+  first, then extract, then clean up, then defang last - no matter what
+  order you clicked them in, so the result is predictable.
+- Checking both "Extract Email Addresses" and "Extract IP Addresses" at
+  once pulls both kinds of value out of the same text and combines them.
+
+
+10. FIELD MAPPINGS (ADVANCED)
+------------------------------
+Controls how the parser recognizes a log type and pulls fields out of it.
+Most analysts won't need this day-to-day, but it's here for tuning the
+parser or teaching it a brand-new alert/log type.
+
+- The left-hand tree shows every existing profile and the fields it
+  extracts. Select a field to load it into the edit form, or select a
+  profile to see its detection rule.
+- "Rename Selected Profile": select a profile (not a field) and click
+  this to give it a clearer display name. This only changes the name
+  shown everywhere - the profile keeps working exactly the same, and
+  anything already tied to it (saved incidents, the Query tab's query
+  templates, etc.) stays tied to it after the rename.
+- "Move Field Up" / "Move Field Down": select a field and click these to
+  reorder it within its profile. A profile's field order is what decides
+  the row order in the Extracted Fields table after parsing (within the
+  found fields, and within the empty ones below them) - a newly
+  added field always starts at the bottom, so use these to move it up
+  (e.g. put Timestamp near the top, or group related fields together).
+- "Add / Update a Field" maps a JSON key (or nested path) to a field name
+  for a chosen profile - once added, it's usable as {field} or #field in
+  templates right away.
+- "Create a New Profile" starts a brand-new log type, identified by
+  whatever unique JSON key(s) you give it.
+- "Test a Sample Log" lets you paste a sample and preview what would be
+  detected/extracted, without touching your real Workspace tab.
+- "Advanced: Raw JSON" shows the underlying field_mappings.json file
+  directly, for bulk edits.
+- Export/Import Profile(s) lets you share your field mappings with
+  another analyst.
+
+
+OTHER THINGS TO KNOW
+----------------------
+- Right-click any text box or field in the app for Cut/Copy/Paste/Select
+  All (and Undo/Redo in the larger text boxes).
+- Dark Mode: toggle top-right. On by default.
+- Font size: use the A- / A+ buttons (top-right) or Ctrl+- / Ctrl+= /
+  Ctrl+0, from anywhere in the app.
+- File menu: Backup Database... and Restore Database... let you save or
+  restore a full copy of your templates/incidents/notes (a plain .db
+  file) - handy before a big change, or to move your data to another
+  machine.
+- View menu > Show/Hide Tabs...: don't use a tab? Uncheck it here to tuck
+  it out of the notebook. Your choice is remembered between launches -
+  come back to this same dialog any time to bring a tab back. Incident
+  Workspace can't be hidden, so there's always at least one tab to work
+  from.
+- Settings menu > Settings...: one dialog for app-wide configuration,
+  organized into sections: IR Agent (clients and their API keys - see the
+  Investigate tab above), AI (provider choice and API key/local address for
+  the Ask AI tab above), and a page for any plugin that has settings.
+- Right-click almost any value - a parsed field, a word in Analysis or a
+  Note, a row in Investigate's Entities Found - to send it to another tab or
+  act on it: Send to Query, Send to Investigate, Search in ServiceNow,
+  Search on Google, Copy value, Copy defanged, Look up on VirusTotal, Look
+  up IP location (IPs only - opens iplocation.net; change the site in
+  Settings > Web Search), plus
+  anything a plugin adds. Any value works - a process name, command line or
+  ticket number shows up as "Text" and gets the searches and Copy. (Search
+  in ServiceNow opens Security Incidents matching the value in your browser;
+  Settings > ServiceNow changes the ticket type or list view. Settings > Web
+  Search picks Google, Bing, DuckDuckGo, Brave or your own search URL -
+  remember whatever you search is sent to that site.) With nothing
+  selected, it works on the IP / email / hash / URL / domain under the
+  cursor; select text first to use anything else.
+- Highlight any text - e.g. the Base64 blob in a PowerShell command line -
+  then right-click > Send to Text Tools. If it's Base64 or URL-encoded,
+  Text Tools ticks that decode and shows the result straight away;
+  otherwise pick the operations and click Apply. Works for multi-line
+  selections too, and for text/URL values in the Extracted Fields table.
+- View menu > Plugins...: see which plugins are loaded, turn one off, or see
+  why one failed. Teammates can share plugins by dropping them in the
+  "integrations" folder next to AlertForge (only use plugins from people
+  you trust).
+- Everything you save (templates, incidents, notes, sanitize keywords,
+  field mappings) lives in files right next to the app, so backing up
+  whichever folder the app is running from backs up everything.
+
+
+TYPICAL END-TO-END WORKFLOW
+------------------------------
+1. An alert comes in. Paste the raw log into Workspace and click
+   Parse Logs.
+2. Review the Extracted Fields table; write your findings in Analysis.
+3. Pick the matching Escalation or False Positive template and click
+   Insert Filled Template (or build the write-up manually with the
+   Insert buttons).
+4. Check the output box for any yellow-highlighted unresolved tags and
+   fill those in, or click Resolve #Tags in Output.
+5. Copy Output to Clipboard and paste into your ticketing system.
+6. Click Save Incident so it's searchable later in the Incidents tab.
+7. If you need to share the raw log outside the team, run it through
+   the Sanitize tab first.
+8. Use Text Tools any time you need to quickly decode/extract/clean up a
+   piece of text that's part of the investigation.
+9. Keep reusable reference material (KB articles, saved queries, guides
+   like this one) in the Notes tab.
+10. Need to pivot further in Rapid7 or Sentinel? Right-click the user, host
+    or IP and choose Send to Query for ready-to-copy LEQL/KQL queries.
+11. Need a broader correlation across a client's logs for an entity?
+    Right-click it and choose Send to Investigate, then Run Search.
+12. Want a second opinion, a summary, or help spotting IOCs? Use the Ask AI
+    tab - it only ever sends sanitized data, and shows you the exact
+    request before anything is sent.

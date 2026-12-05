@@ -1,0 +1,4 @@
+pyinstaller
+pyspellchecker
+keyring
+requests
