@@ -14,7 +14,7 @@ from parser_core import (
     text_tool_sort_alphabetically, text_tool_remove_duplicates, text_tool_defang,
     text_tool_convert_utc, find_utc_timestamps, us_local_time,
     parse_json_blobs_verbose, virustotal_url, filled_fields_first, guess_text_tool, split_log_entries, get_path,
-    check_output_before_copy,
+    check_output_before_copy, parse_entity_table, parse_alert_text, text_tool_extract_entities,
     find_misspelled_word_spans, spelling_suggestions,
     SEED_QUERY_TEMPLATES, LEGACY_SEED_QUERY_TEMPLATES, extract_ir_agent_summary, html_fragment_to_text, parse_ai_sections,
     normalize_template_import, AI_TEXT_ITEMS, SEED_AI_PROMPTS,
@@ -2184,5 +2184,35 @@ check("copy check: XXXX, REDACTED, <placeholder> and a repeated sentence",
       and any("<malicious process>" in m for m in _c) and any("Repeated sentence" in m for m in _c))
 check("copy check: a link in angle brackets isn't a placeholder",
       check_output_before_copy("See <https://evil.example/a> for details.", _known) == [])
+
+# Alert text with an entity table (Sentinel incident page copied as text)
+_alert = ("Failed Azure Portal logins\n\nDescription\n\nIdentifies failed login attempts to the Azure Portal.\n\n"
+          "Entities\n\nEntity\tEntity type\n2001:db8:28::8bdc\tIp\n2001:db8:19::e065\tIp\nJane Doe\tAccount\n"
+          "203.0.113.7\tIp\nws-0142\tHost\nhttps://evil.example/a\tUrl\ninvoice.exe\tFile\n"
+          + "a" * 64 + "\tFileHash\n2001:db8:28::8bdc\tIp\n")
+_rows = parse_entity_table(_alert)
+check("parse_entity_table reads value + type rows, skips the header, drops duplicates",
+      [v for f, v in _rows if f == "entity_ips"] == ["2001:db8:28::8bdc", "2001:db8:19::e065", "203.0.113.7"]
+      and ("entity_accounts", "Jane Doe") in _rows and ("entity_hashes", "a" * 64) in _rows
+      and not any(v == "Entity" for _f, v in _rows))
+check("parse_entity_table also reads columns separated by spaces",
+      parse_entity_table("Kim Lee     Account\n198.51.100.9   Ip") == [("entity_accounts", "Kim Lee"), ("entity_ips", "198.51.100.9")])
+_res = mapper.parse(_alert)
+check("Parse Logs reads pasted alert text with an entity table",
+      _res["label"] == "Alert text (entities)" and _res["canonical"]["user"] == "Jane Doe"
+      and _res["canonical"]["src_ip"] == "2001:db8:28::8bdc; 2001:db8:19::e065; 203.0.113.7"
+      and _res["canonical"]["host"] == "ws-0142" and _res["canonical"]["entity_urls"] == "https://evil.example/a"
+      and _res["canonical"]["entity_files"] == "invoice.exe" and _res["canonical"]["alert_name"] == "Failed Azure Portal logins"
+      and _res["canonical"]["description"].startswith("Identifies failed login attempts"))
+check("the parse summary counts each kind",
+      "3 IP addresses, 1 account, 1 host, 1 URL, 1 file, 1 file hash" in _res["warnings"][0])
+check("text without an entity table isn't treated as alert text", parse_alert_text("just some words here") is None)
+_ex = text_tool_extract_entities(_alert)
+check("Extract Entities groups values by type",
+      _ex.startswith("IP addresses (3)\n2001:db8:28::8bdc") and "Accounts (1)\nJane Doe" in _ex)
+check("Extract Entities finds IPs, emails, URLs and hashes in plain text",
+      text_tool_extract_entities("from 203.0.113.5 by bob@contoso.com via https://x.example/p")
+      == "Email addresses (1)\nbob@contoso.com\n\nURLs (1)\nhttps://x.example/p\n\nIP addresses (1)\n203.0.113.5")
+check("guess_text_tool: an entity table is listed by type", guess_text_tool(_alert) == "extract_entities")
 
 print("\nALL TESTS PASSED")

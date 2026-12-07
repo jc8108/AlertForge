@@ -114,6 +114,14 @@ FIELD_ENTITY_TYPES = {
     "src_ip": EntityType.IP,
     "dst_ip": EntityType.IP,
     "domain": None,  # an AD/NetBIOS domain, not a DNS indicator
+    # Fields from pasted alert text with an entity table (parse_alert_text).
+    "entity_accounts": EntityType.USER,
+    "entity_hosts": EntityType.HOST,
+    "entity_ips": EntityType.IP,
+    "entity_urls": EntityType.URL,
+    "entity_domains": EntityType.DOMAIN,
+    "entity_mailboxes": EntityType.EMAIL,
+    "entity_hashes": EntityType.HASH,
 }
 
 
@@ -128,6 +136,50 @@ def text_entity(value: str, source: str = "selection") -> "Entity | None":
     if not v or "\n" in v or len(v) > TEXT_MAX_LEN:
         return None
     return Entity(EntityType.TEXT, v, source)
+
+
+def entities_from_field(key: str, value: str) -> list:
+    """Every entity in a parsed field. A field that holds several values
+    joined with ';' (an aggregated alert's IP list, an entity table's
+    accounts) gives one entity per value; otherwise a list of one (or none)."""
+    parts = [p.strip() for p in re.split(r";|\n", value or "") if p.strip()]
+    if len(parts) > 1:
+        found = [e for e in (entity_from_field(key, p) for p in parts) if e is not None]
+        if len(found) > 1:
+            return found
+    one = entity_from_field(key, value)
+    return [one] if one is not None else []
+
+
+def entities_in_text(text: str) -> list:
+    """The separate values in a highlighted block: an entity table (value +
+    type per line), or a list where every line / comma / semicolon-separated
+    item is an indicator. [] for ordinary prose."""
+    from parser_core import parse_entity_table   # parser_core has no UI imports
+    kinds = {"entity_ips": EntityType.IP, "entity_accounts": EntityType.USER, "entity_hosts": EntityType.HOST,
+             "entity_urls": EntityType.URL, "entity_domains": EntityType.DOMAIN,
+             "entity_mailboxes": EntityType.EMAIL, "entity_hashes": EntityType.HASH}
+    rows = parse_entity_table(text)
+    if rows:
+        out = []
+        for field, value in rows:
+            etype = kinds.get(field, EntityType.TEXT)
+            if etype == EntityType.USER and _EMAIL_RE.fullmatch(value):
+                etype = EntityType.EMAIL
+            out.append(Entity(etype, value, "selection"))
+        return out
+    items = [p.strip() for p in re.split(r"[\n,;]+", text or "") if p.strip()]
+    if len(items) < 2:
+        return []
+    found = [detect_entity(p, "selection") for p in items]
+    if any(e is None for e in found):
+        return []
+    seen, out = set(), []
+    for e in found:
+        if (e.type, e.value.lower()) not in seen:
+            seen.add((e.type, e.value.lower()))
+            out.append(e)
+    return out
 
 
 def entity_from_field(key: str, value: str) -> "Entity | None":

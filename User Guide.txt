@@ -23,7 +23,11 @@ This is where you work a single alert start to finish.
   "Parse Logs." The app recognizes common Rapid7/Sentinel/Defender formats
   and pulls out fields like user, host, IPs, process, command line, etc.
   into the "Extracted fields" table below - fields that were found are
-  listed first, empty ones below them. Click any value in that table
+  listed first, empty ones below them. You can also paste alert text
+  copied from a Sentinel/Defender incident page: its Entities table
+  ("value  Ip", "value  Account", ...) is read into Source IP, User, Host
+  and entity fields (URLs, files, hashes...), several values joined with
+  "; ". Click any value in that table
   to copy just that value to the clipboard. Any row whose value is a
   plain IP address, a file hash (MD5/SHA1/SHA256), or contains a single
   http(s) URL shows an underlined "VT" link in the third column - hover
@@ -303,6 +307,9 @@ parsing - handy for digging into a suspicious blob of text.
   order you clicked them in, so the result is predictable.
 - Checking both "Extract Email Addresses" and "Extract IP Addresses" at
   once pulls both kinds of value out of the same text and combines them.
+- "Extract Entities (by type)" lists an Entities table's values grouped as
+  IP addresses / Accounts / Hosts / ..., or finds the IPs, emails, URLs
+  and hashes in any text.
 - "UTC Time to PT / MT / ET" converts every UTC timestamp in the text to
   Pacific, Mountain and Eastern time, with daylight saving applied (e.g.
   2026-11-30T18:46:28.000Z -> Pacific 11/30/2026 10:46:28 AM PST). It reads
@@ -381,6 +388,10 @@ OTHER THINGS TO KNOW
   remember whatever you search is sent to that site.) With nothing
   selected, it works on the IP / email / hash / URL / domain under the
   cursor; select text first to use anything else.
+- A field or highlighted block with several values (a list of IPs, an
+  Entities table) gets a right-click menu for all of them: "Send all N to
+  Query" (one Query tab each, up to 12), "Send to Text Tools" (lists them
+  grouped by type) and "Copy one per line".
 - Highlight any text - e.g. the Base64 blob in a PowerShell command line -
   then right-click > Send to Text Tools. If it's Base64 or URL-encoded,
   Text Tools ticks that decode and shows the result straight away;

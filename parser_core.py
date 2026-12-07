@@ -564,6 +564,119 @@ def parse_json_blobs(raw_text):
     return objs
 
 
+# ---- Alert text with an entity table (Sentinel / Defender incident pages) ----
+# Copying an incident from the portal gives plain text, not JSON, e.g.
+#   Entity<TAB>Entity type
+#   2602:fad4:28:549e::8bdc<TAB>Ip
+#   Kristin Phillips<TAB>Account
+# Each row's type maps to a field holding every value of that kind.
+
+ALERT_ENTITY_KINDS = {
+    "ip": "entity_ips", "ipaddress": "entity_ips", "account": "entity_accounts", "user": "entity_accounts",
+    "host": "entity_hosts", "hostname": "entity_hosts", "device": "entity_hosts", "url": "entity_urls",
+    "file": "entity_files", "filehash": "entity_hashes", "hash": "entity_hashes",
+    "mailbox": "entity_mailboxes", "email": "entity_mailboxes", "dns": "entity_domains",
+    "dnsresolution": "entity_domains", "domain": "entity_domains", "process": "entity_processes",
+    "cloudapplication": "entity_other", "azureresource": "entity_other", "registrykey": "entity_other",
+    "registryvalue": "entity_other", "malware": "entity_other", "securitygroup": "entity_other",
+    "mailmessage": "entity_other", "mailcluster": "entity_other", "submissionmail": "entity_other",
+    "iotdevice": "entity_hosts",
+}
+ALERT_ENTITY_FIELDS = ("entity_ips", "entity_accounts", "entity_hosts", "entity_urls", "entity_domains",
+                       "entity_mailboxes", "entity_files", "entity_hashes", "entity_processes", "entity_other")
+ALERT_ENTITY_TITLES = {"entity_ips": ("IP address", "IP addresses"), "entity_accounts": ("account", "accounts"),
+                       "entity_hosts": ("host", "hosts"), "entity_urls": ("URL", "URLs"),
+                       "entity_domains": ("domain", "domains"), "entity_mailboxes": ("email address", "email addresses"),
+                       "entity_files": ("file", "files"), "entity_hashes": ("file hash", "file hashes"),
+                       "entity_processes": ("process", "processes"), "entity_other": ("other", "other")}
+# IPs, accounts and hosts go into the common src_ip / user / host fields;
+# these hold the other kinds.
+_ALERT_EXTRA_FIELDS = ("entity_urls", "entity_domains", "entity_mailboxes", "entity_files", "entity_hashes",
+                       "entity_processes", "entity_other")
+
+
+def parse_entity_table(text):
+    """[(field, value)] for every row of an entity table in `text` - a value
+    and a known entity type separated by a tab or 2+ spaces. Header rows and
+    anything else are skipped. Duplicates are dropped, order kept."""
+    out, seen = [], set()
+    for line in (text or "").splitlines():
+        parts = [p.strip() for p in re.split(r"\t+| {2,}", line.strip()) if p.strip()]
+        if len(parts) < 2:
+            continue
+        kind = re.sub(r"[\s_-]", "", parts[-1]).lower()
+        field = ALERT_ENTITY_KINDS.get(kind)
+        value = " ".join(parts[:-1]).strip()
+        if not field or not value or value.lower() in ("entity", "entities", "name", "value"):
+            continue
+        if (field, value.lower()) not in seen:
+            seen.add((field, value.lower()))
+            out.append((field, value))
+    return out
+
+
+def parse_alert_text(raw_text):
+    """A FieldMapper.parse()-style result for pasted alert/incident text with
+    an entity table, or None if there's no entity table in it."""
+    rows = parse_entity_table(raw_text)
+    if not rows:
+        return None
+    grouped = {}
+    for field, value in rows:
+        grouped.setdefault(field, []).append(value)
+    canonical = {k: "" for k in CANONICAL_FIELDS}
+    # Common fields take every value too ("a; b; c"), like aggregated
+    # Sentinel alerts do, so templates using #src_ip / #user still work.
+    canonical["src_ip"] = "; ".join(grouped.get("entity_ips", []))
+    canonical["user"] = "; ".join(grouped.get("entity_accounts", []) or grouped.get("entity_mailboxes", []))
+    canonical["host"] = "; ".join(grouped.get("entity_hosts", []))
+    lines = [l.strip() for l in (raw_text or "").splitlines()]
+    desc, title = "", ""
+    lowered = [l.lower() for l in lines]
+    if "description" in lowered:
+        i = lowered.index("description")
+        title = next((l for l in lines[:i] if l), "")
+        body = []
+        for l in lines[i + 1:]:
+            if l.lower() in ("entities", "entity\tentity type") or l.lower().startswith("entity\t"):
+                break
+            body.append(l)
+        desc = " ".join(b for b in body if b).strip()
+    extra = {"alert_name": title, "description": desc}
+    for field in _ALERT_EXTRA_FIELDS:
+        extra[field] = "; ".join(grouped.get(field, []))
+    canonical.update(extra)
+    counts = ", ".join(f"{len(v)} {ALERT_ENTITY_TITLES[k][len(v) != 1]}" for k, v in grouped.items())
+    return {
+        "label": "Alert text (entities)",
+        "canonical": canonical,
+        "field_order": list(CANONICAL_FIELDS) + ["alert_name", "description"] + list(_ALERT_EXTRA_FIELDS),
+        "warnings": [f"Read {len(rows)} entities from the pasted text ({counts})."],
+        "record_count": 1,
+        "matched": True,
+    }
+
+
+def text_tool_extract_entities(text):
+    """Values grouped by type. Uses an entity table if there is one (value
+    and type per line); otherwise finds IPs, emails, URLs and hashes in the
+    text."""
+    rows = parse_entity_table(text)
+    if not rows:
+        for kind, pattern in (("entity_mailboxes", r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+"),
+                              ("entity_urls", r"(?:https?|hxxps?)://[^\s\"'<>]+"),
+                              ("entity_hashes", r"\b(?:[0-9a-fA-F]{64}|[0-9a-fA-F]{40}|[0-9a-fA-F]{32})\b")):
+            rows += [(kind, m) for m in dict.fromkeys(re.findall(pattern, text or ""))]
+        rows += [("entity_ips", ip) for ip in dict.fromkeys(text_tool_extract_ips(text or "").splitlines()) if ip]
+    if not rows:
+        return "[no entities found]"
+    grouped = {}
+    for field, value in rows:
+        grouped.setdefault(field, []).append(value)
+    return "\n\n".join(f"{ALERT_ENTITY_TITLES[f][1].capitalize() if not ALERT_ENTITY_TITLES[f][1][0].isupper() else ALERT_ENTITY_TITLES[f][1]} ({len(v)})\n"
+                         + "\n".join(v) for f, v in grouped.items())
+
+
 class FieldMapper:
     """Loads field_mappings.json and extracts canonical SOC fields from
     pasted JSON log text."""
@@ -668,6 +781,10 @@ class FieldMapper:
         falls back to auto-detection with a warning explaining why.
         """
         objs, repair_method = parse_json_blobs_verbose(raw_text)
+        if not objs or (repair_method == "scraped" and parse_entity_table(raw_text)):
+            alert = parse_alert_text(raw_text)
+            if alert is not None:
+                return alert
         if not objs:
             return {
                 "label": None,
@@ -1938,6 +2055,7 @@ TEXT_TOOL_OPERATIONS = [
     ("extract_emails", "Extract Email Addresses", text_tool_extract_emails),
     ("extract_ips", "Extract IP Addresses", text_tool_extract_ips),
     ("extract_paths", "Extract File Names/Paths", text_tool_extract_paths),
+    ("extract_entities", "Extract Entities (by type)", text_tool_extract_entities),
     ("remove_whitespace", "Remove Extra Whitespace", text_tool_remove_whitespace),
     ("sort", "Sort Alphabetically", text_tool_sort_alphabetically),
     ("dedupe", "Remove Duplicates (not case-sensitive)", text_tool_remove_duplicates),
@@ -1959,8 +2077,11 @@ def guess_text_tool(text):
         payload. Pure hex (a file hash) is never treated as Base64.
       - "url_decode" for text with %XX escapes.
       - "convert_utc" for text that is only timestamps.
+      - "extract_entities" for an entity table (value + type per line).
     Anything else returns None so nothing is guessed."""
     t = (text or "").strip()
+    if len(parse_entity_table(t)) >= 2:
+        return "extract_entities"
     stamps = find_utc_timestamps(t)
     if stamps:
         rest = t

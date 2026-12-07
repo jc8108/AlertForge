@@ -4,6 +4,9 @@ Newest version at the top. One short line per change — no need for detail,
 just enough for the team (and future you) to know what's different.
 
 ## Unreleased
+- Workspace: Parse Logs reads alert text copied from a Sentinel/Defender incident page - its Entities table (value + type per line) fills Source IP, User, Host and entity fields (URLs, files, hashes...), plus the alert name and description.
+- Right-click a field or highlighted block with several values (an IP list, an Entities table): Send all N to Query, Send to Text Tools (grouped by type) or Copy one per line. Query > From Workspace also splits multi-value fields. The Query tab now holds 12 values and its tabs wrap to the window width.
+- Text Tools: "Extract Entities (by type)" groups an Entities table's values, or the IPs, emails, URLs and hashes in any text.
 - Copy Output now checks the write-up first: unfilled template values, REDACTED / XXXX / <placeholder> stand-ins, and copy/paste artifacts (a repeated paragraph or sentence, e.g. a template inserted twice). If any are found, a popup lists them and asks "Copy anyway?"; No highlights them in the output instead.
 - Text Tools: "UTC Time to PT / MT / ET" converts every UTC timestamp in the text (ISO 8601 with any fraction or offset, Sentinel's 11/30/2026, 9:08:47.699 AM, "Nov 30, 2026 ...", epoch seconds/ms) to Pacific, Mountain and Eastern time with daylight saving. Highlighting a timestamp and choosing Send to Text Tools converts it straight away.
 - Entra profile: Teams chat events (e.g. ChatCreated from an external tenant) now parse the external sender (#chat_external_user, #chat_external_upn), their domain and tenant (#chat_external_domain, #chat_external_tenant), the internal user (#chat_internal_user, #chat_internal_upn), all members, the chat type and whether external users are present. Operation now also reads O365's "Operation" field.

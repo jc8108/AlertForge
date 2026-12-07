@@ -42,7 +42,8 @@ import ai_providers
 import secrets_store
 from alertforge.api import Plugin
 from alertforge.builtin import BUILTIN_PLUGINS
-from alertforge.entities import Entity, EntityType, detect_entity, entity_from_field, text_entity
+from alertforge.entities import (Entity, EntityType, detect_entity, entities_from_field, entities_in_text,
+                                 entity_from_field, text_entity)
 from alertforge.queries import queries_for_entity
 from alertforge.registry import PluginRegistry
 
@@ -1361,6 +1362,25 @@ class SOCNotesApp(tk.Tk):
         was on a selection) - it can always go to Text Tools, even when
         it's too long or multi-line to be an entity. Returns True if
         anything was added."""
+        block = entity.extra.get("entities") if entity is not None else None
+        if block:
+            counts = {}
+            for e in block:
+                counts[e.label] = counts.get(e.label, 0) + 1
+            names = {"IP address": ("IP address", "IP addresses"), "Email address": ("email", "emails"),
+                     "User": ("user", "users"), "Host": ("host", "hosts"), "File hash": ("hash", "hashes"),
+                     "URL": ("URL", "URLs"), "Domain": ("domain", "domains"), "Text": ("other", "other")}
+            summary = ", ".join(f"{n} {names.get(lab, (lab, lab))[n != 1]}" for lab, n in counts.items())
+            one_per_line = "\n".join(e.value for e in block)
+            menu.add_command(label=f"{len(block)} values: {summary}", state="disabled")
+            if hasattr(self, "query_results_frame"):
+                menu.add_command(label=f"Send all {len(block)} to Query", command=lambda b=block: self._send_all_to_query(b))
+            if hasattr(self, "texttool_input_text"):
+                menu.add_command(label="Send to Text Tools",
+                                 command=lambda t=(selection or one_per_line): self._send_to_texttools(t, "extract_entities"))
+            menu.add_command(label="Copy one per line", command=lambda t=one_per_line: (
+                self.clipboard_clear(), self.clipboard_append(t)))
+            return True
         tools_text = ""
         if hasattr(self, "texttool_input_text"):
             if selection.strip():
@@ -1404,14 +1424,40 @@ class SOCNotesApp(tk.Tk):
                 return action.plugin_id
         return action.label
 
-    def _send_to_texttools(self, text):
-        """Put `text` in Text Tools. If it's clearly Base64 or URL-encoded,
-        tick just that decode and run it; otherwise leave the operations
-        for the analyst to pick."""
+    @staticmethod
+    def _block_entity(text, entities, source):
+        """One right-click target standing for several values (an IP list,
+        an entity table) - see _add_entity_menu_items."""
+        return Entity(EntityType.TEXT, text, source, extra={"entities": list(entities)})
+
+    def _field_entity(self, key):
+        """What a right-click on a parsed field offers: its value, or every
+        value when the field holds several ('a; b; c')."""
+        value = self.extracted.get(key, "")
+        found = entities_from_field(key, value)
+        if len(found) > 1:
+            return self._block_entity(value, found, key)
+        return found[0] if found else None
+
+    def _send_all_to_query(self, entities):
+        typed = list(entities)
+        for ent in typed[:self.QUERY_MAX_ENTITIES]:
+            self._query_add_entity(ent, render=False)
+        self.query_active = self._query_key(typed[0])
+        self._show_tab_by_id("query")
+        self._query_render()
+        if len(typed) > self.QUERY_MAX_ENTITIES:
+            self.query_status_var.set(f"Added the first {self.QUERY_MAX_ENTITIES} of {len(typed)} values "
+                                      "(the Query tab holds that many at once).")
+
+    def _send_to_texttools(self, text, op=None):
+        """Put `text` in Text Tools. If it's clearly Base64, URL-encoded,
+        timestamps or an entity list, tick that operation and run it;
+        otherwise leave the operations for the analyst to pick."""
         self._show_tab_by_id("texttools")
         self.texttool_input_text.delete("1.0", tk.END)
         self.texttool_input_text.insert("1.0", text)
-        op = guess_text_tool(text)
+        op = op or guess_text_tool(text)
         if op is None:
             self.texttool_status_var.set("Text added. Check operations above, then click Apply.")
             return
@@ -1420,6 +1466,8 @@ class SOCNotesApp(tk.Tk):
         self._do_text_tools()
         if op == "convert_utc":
             done = "Converted the time to Pacific, Mountain and Eastern."
+        elif op == "extract_entities":
+            done = "Listed the values by type."
         else:
             label = dict((k, l) for k, l, _f in TEXT_TOOL_OPERATIONS)[op].split(" (")[0]
             done = f"Looked like {label.replace(' Decode', '')} - decoded it."
@@ -1466,7 +1514,11 @@ class SOCNotesApp(tk.Tk):
                 sel = widget.get("sel.first", "sel.last") if is_text else widget.selection_get()
             except tk.TclError:
                 return None
-            # A recognized indicator, or else plain text (still searchable).
+            # Several values (an entity table, a list of IPs...), a single
+            # recognized indicator, or else plain text (still searchable).
+            block = entities_in_text(sel)
+            if len(block) >= 2:
+                return Entity(EntityType.TEXT, sel, "selection", extra={"entities": block})
             return detect_entity(sel) or text_entity(sel)
         try:
             if is_text:
@@ -2147,7 +2199,7 @@ class SOCNotesApp(tk.Tk):
         # default browser. Row selection still happens too (this doesn't
         # replace the Treeview's own click handling).
         self.fields_tree.bind("<Button-1>", self._on_fields_tree_click)
-        self._attach_entity_menu(self.fields_tree, lambda key: entity_from_field(key, self.extracted.get(key, "")))
+        self._attach_entity_menu(self.fields_tree, self._field_entity)
 
         # ttk.Treeview can only style a whole ROW (via tags), never one
         # cell differently from the rest of that same row - so to make
@@ -3387,7 +3439,7 @@ class SOCNotesApp(tk.Tk):
         ("Host", EntityType.HOST), ("IP", EntityType.IP), ("Hash", EntityType.HASH),
         ("Domain", EntityType.DOMAIN), ("URL", EntityType.URL), ("Text", EntityType.TEXT),
     )
-    QUERY_MAX_ENTITIES = 8
+    QUERY_MAX_ENTITIES = 12
 
     def _build_query_tab(self):
         top = ttk.Frame(self.query_tab, padding=(8, 8, 8, 0))
@@ -3416,7 +3468,7 @@ class SOCNotesApp(tk.Tk):
             row=0, column=3, padx=(6, 0))
         ttk.Button(entry_row, text="Clear All", command=self._query_clear_entities).grid(row=0, column=4, padx=(6, 0))
 
-        self.query_chips_frame = ttk.Frame(top)
+        self.query_chips_frame = WrapToolbar(top)
         self.query_chips_frame.pack(fill=tk.X)
 
         filter_row = ttk.Frame(top)
@@ -3519,9 +3571,10 @@ class SOCNotesApp(tk.Tk):
         self._ws_store_active()
         pairs = [(k, log["extracted"].get(k, "")) for log in self.ws_logs for k in log["field_order"]]
         for key, val in pairs:
-            ent = entity_from_field(key, val)
-            if ent is not None and ent.type != EntityType.TEXT and not any((e.type, e.value.lower()) == (ent.type, ent.value.lower()) for e in added):
-                added.append(ent)
+            for ent in entities_from_field(key, val):
+                if ent.type != EntityType.TEXT and not any(
+                        (e.type, e.value.lower()) == (ent.type, ent.value.lower()) for e in added):
+                    added.append(ent)
         if not added:
             self.query_status_var.set("Nothing to add - parse a log in the Workspace tab first.")
             return
@@ -3588,14 +3641,18 @@ class SOCNotesApp(tk.Tk):
             active = self.query_entities[-1]
             self.query_active = self._query_key(active)
 
-        for child in self.query_chips_frame.winfo_children():
+        chips = self.query_chips_frame
+        for child in chips.winfo_children():
             child.destroy()
-        for i, ent in enumerate(self.query_entities):
+        chips._items = []
+        short_label = {EntityType.IP: "IP", EntityType.EMAIL: "Email", EntityType.HASH: "Hash"}
+        for ent in self.query_entities:
             on = ent is active
-            tab = ttk.Frame(self.query_chips_frame)
-            tab.grid(row=i // 4, column=i % 4, sticky="w", padx=(0, 6), pady=(0, 4))
-            shown = ent.value if len(ent.value) <= 34 else ent.value[:31] + "..."
-            ttk.Button(tab, text=f"{ent.label}: {shown}", style="ChipOn.TButton" if on else "Chip.TButton",
+            tab = ttk.Frame(chips)
+            chips.add(tab, padx=(0, 6), pady=(0, 4))
+            shown = ent.value if len(ent.value) <= 30 else ent.value[:27] + "..."
+            ttk.Button(tab, text=f"{short_label.get(ent.type, ent.label)}: {shown}",
+                       style="ChipOn.TButton" if on else "Chip.TButton",
                        command=lambda e=ent: self._query_select(e)).pack(side=tk.LEFT)
             ttk.Button(tab, text="\u2715", width=2, style="Chip.TButton",
                        command=lambda e=ent: self._query_remove_entity(e)).pack(side=tk.LEFT, padx=(1, 0))

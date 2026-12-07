@@ -556,4 +556,20 @@ check("private and reserved IPs aren't looked up",
 check("Look up IP location is offered for IPs only",
       "Look up IP location" in menu_labels(ip) and "Look up IP location" not in menu_labels(txt))
 
+# ---- several values in one field / one highlighted block ----
+from alertforge.entities import entities_from_field, entities_in_text  # noqa: E402
+_many = entities_from_field("src_ip", "203.0.113.5; 198.51.100.7; 2001:db8::1")
+check("a field holding several IPs gives one entity per IP",
+      [(e.type, e.value) for e in _many] == [("ip", "203.0.113.5"), ("ip", "198.51.100.7"), ("ip", "2001:db8::1")])
+check("a single value is still one entity", [e.value for e in entities_from_field("src_ip", "203.0.113.5")] == ["203.0.113.5"])
+check("an entity-table account (a display name) is a user",
+      [(e.type, e.value) for e in entities_from_field("entity_accounts", "Jane Doe; Kim Lee")] == [("user", "Jane Doe"), ("user", "Kim Lee")])
+check("a highlighted entity table gives each value with its type",
+      [(e.type, e.value) for e in entities_in_text("Entity\tEntity type\n203.0.113.5\tIp\nJane Doe\tAccount\nws-1\tHost")]
+      == [("ip", "203.0.113.5"), ("user", "Jane Doe"), ("host", "ws-1")])
+check("a highlighted list of IPs / emails (lines, commas or semicolons) splits into values",
+      [e.value for e in entities_in_text("203.0.113.5\n198.51.100.7, bob@contoso.com; 203.0.113.5")]
+      == ["203.0.113.5", "198.51.100.7", "bob@contoso.com"])
+check("a highlighted sentence is not a list", entities_in_text("User jdoe signed in from 203.0.113.5 and 198.51.100.7") == [])
+
 print("\nALL TESTS PASSED")

@@ -24,6 +24,11 @@ The in-depth companion to the [README](../README.md): how each feature works, th
 ### What you can paste
 
 - A single JSON object, a JSON array of objects, or newline-delimited JSON (one object per line).
+- **Alert text with an Entities table**, as copied from a Sentinel / Defender incident page (`value<TAB>type` rows such as `2602:fad4:28::8bdc  Ip`, `Jane Doe  Account`; columns separated by a tab or 2+ spaces). Recognized types:
+  - Ip, Account, Host, Url, File, FileHash, Mailbox, Dns, Process;
+  - anything else listed goes under *other*.
+
+  Every IP goes into **Source IP**, accounts into **User**, hosts into **Host** (several values are joined as `a; b; c`, like aggregated Sentinel alerts). URLs, domains, mailboxes, files, hashes and processes get their own `entity_*` fields, and `alert_name` / `description` come from the text around the table. The parse status says what was read, e.g. *9 IP addresses, 1 account*.
 - **Partial pastes are fine.** A fragment missing its outer `{ }` is repaired automatically, and a profile is detected from a *majority* of its identifying keys, so the top half of a log is usually enough. Fields that weren't in the paste show blank, and a warning tells you a repair or partial match happened.
 - **Raw Windows paths are fixed automatically.** A path pasted straight into a JSON string (`"C:\WINDOWS\system32\svchost.exe"`) has illegal backslash escapes; the parser escapes them before parsing so the full nested structure is kept. Valid JSON (including already-escaped `\\`) is never touched, and a warning is shown when the repair runs.
 
@@ -39,7 +44,7 @@ Every profile also fills a common baseline where it can — `user`, `domain`, `h
 - Fields that came back with a value are listed first, empty fields below; each group keeps the profile's field order.
 - Click a value to copy it.
 - A **VT** link appears on any value that is exactly one IP or hash, or contains exactly one URL. Multi-value fields (`"a; b"`) deliberately get no link. Links are built locally; nothing is looked up until you click.
-- Right-click a row for "Send to" actions (see [section 9](#9-right-click-actions-servicenow-and-plugins)).
+- Right-click a row for "Send to" actions (see [section 9](#9-right-click-actions-servicenow-and-plugins)). A row holding several values (`a; b; c`) offers **Send all N to Query**, **Send to Text Tools** and **Copy one per line** instead.
 
 **Manual profile override.** The **Profile** dropdown next to Parse Logs defaults to *Auto-detect*. If two profiles share enough generic field names that the wrong one wins, pick the right one and parse again. It resets to Auto-detect on New Incident.
 
@@ -257,7 +262,7 @@ Settings → IR Agent: add a client with its Rapid7 Organization API key (region
 - JSON key names are never redacted. A saved **Custom Find/Replace** list handles company names and codenames, applied before the detectors.
 - It's best-effort — review the output before sharing.
 
-**Text Tools** — tick operations and **Apply**: Base64 decode, from hex, URL decode, **UTC time to PT / MT / ET**, extract emails / IPs / file names and paths, remove extra whitespace, sort, remove duplicates (case-insensitive), defang. They always run in the same order (decode → extract → clean up → defang), and multiple extract options combine their results.
+**Text Tools** — tick operations and **Apply**: Base64 decode, from hex, URL decode, **UTC time to PT / MT / ET**, **Extract Entities (by type)** (an entity table grouped as *IP addresses (9) / Accounts (1)*, or IPs, emails, URLs and hashes found in any text), extract emails / IPs / file names and paths, remove extra whitespace, sort, remove duplicates (case-insensitive), defang. They always run in the same order (decode → extract → clean up → defang), and multiple extract options combine their results.
 
 **UTC time conversion** finds every timestamp in the text and shows it in Pacific, Mountain (Denver, which observes DST) and Eastern time. Formats read: ISO 8601 with any fraction or offset (`2026-11-30T09:08:47.6996324Z`, `2026-11-30 09:08:47`, `…-05:00`), US `11/30/2026, 9:08:47.699 AM` (Sentinel), `Nov 30, 2026 9:08:47 AM`, `30 Nov 2026 09:08:47 GMT`, and 10/13-digit epoch values on their own line. No zone means UTC. US daylight-saving rules are computed directly, so no time zone database is needed on Windows; this was checked against Python's `zoneinfo` for every hour around each change from 2020 to 2030. Sending text that is only timestamps to Text Tools runs the conversion automatically.
 
@@ -270,6 +275,7 @@ Right-click a value in the parsed-field tables, any text box (the selection, or 
 | Action | For |
 |---|---|
 | Send to Query | Any value (text gets the keyword searches) |
+| Send all N to Query / Copy one per line | A field with several values, or a highlighted block that is an entity table or a list of IPs / emails / URLs / hashes (one per line or comma/semicolon separated). Each value gets its own Query tab, up to 12 |
 | Send to Text Tools | Any highlighted text (any length, several lines too), and parsed fields that are text or URLs. Base64 (e.g. a PowerShell `-enc` payload) or URL-encoded text is decoded straight away |
 | Send to Investigate | IPs, emails, users, hosts, hashes, domains, URLs |
 | Copy value / Copy defanged | Any value / IPs, URLs, domains, emails |
