@@ -4,6 +4,8 @@ Newest version at the top. One short line per change — no need for detail,
 just enough for the team (and future you) to know what's different.
 
 ## Unreleased
+- New log profile: Windows Security Event (NXLog / Bindplane) - logons (4624/4625), process creation (4688), account changes (4720...) and group membership (4728/4732/4756) with user, group, member (name from its DN), source IP, logon type and more. Fills the same #source_user / #group / #target_account / #action names as the Rapid7 AD profile, so existing templates work for both.
+- Parser: logs a forwarder wrapped as JSON text inside "message" (NXLog, Bindplane, Rapid7 raw logs) are unwrapped automatically; pasting only the escaped text (\"EventID\"...) or a cut-off copy is unescaped. Mappings gain 'path?guard' / 'path?!guard' and the dash_blank, user_or_blank, first_line and cn_from_dn transforms.
 - Workspace: Parse Logs reads alert text copied from a Sentinel/Defender incident page - its Entities table (value + type per line) fills Source IP, User, Host and entity fields (URLs, files, hashes...), plus the alert name and description.
 - Right-click a field or highlighted block with several values (an IP list, an Entities table): Send all N to Query, Send to Text Tools (grouped by type) or Copy one per line. Query > From Workspace also splits multi-value fields. The Query tab now holds 12 values and its tabs wrap to the window width.
 - Text Tools: "Extract Entities (by type)" groups an Entities table's values, or the IPs, emails, URLs and hashes in any text.

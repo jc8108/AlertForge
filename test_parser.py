@@ -15,6 +15,7 @@ from parser_core import (
     text_tool_convert_utc, find_utc_timestamps, us_local_time,
     parse_json_blobs_verbose, virustotal_url, filled_fields_first, guess_text_tool, split_log_entries, get_path,
     check_output_before_copy, parse_entity_table, parse_alert_text, text_tool_extract_entities,
+    unwrap_embedded_json, get_field_value,
     find_misspelled_word_spans, spelling_suggestions,
     SEED_QUERY_TEMPLATES, LEGACY_SEED_QUERY_TEMPLATES, extract_ir_agent_summary, html_fragment_to_text, parse_ai_sections,
     normalize_template_import, AI_TEXT_ITEMS, SEED_AI_PROMPTS,
@@ -2214,5 +2215,59 @@ check("Extract Entities finds IPs, emails, URLs and hashes in plain text",
       text_tool_extract_entities("from 203.0.113.5 by bob@contoso.com via https://x.example/p")
       == "Email addresses (1)\nbob@contoso.com\n\nURLs (1)\nhttps://x.example/p\n\nIP addresses (1)\n203.0.113.5")
 check("guess_text_tool: an entity table is listed by type", guess_text_tool(_alert) == "extract_entities")
+
+# Windows Security events forwarded by NXLog / Bindplane: the event is JSON text inside "message"
+_bp_pasted = '"message": "{\\"EventTime\\":\\"2026-12-08T08:15:24.335493-08:00\\",\\"Hostname\\":\\"dc07.corp.contoso.com\\",\\"Keywords\\":-9214364837600034816,\\"EventType\\":\\"AUDIT_SUCCESS\\",\\"SeverityValue\\":2,\\"Severity\\":\\"INFO\\",\\"EventID\\":4728,\\"SourceName\\":\\"Microsoft-Windows-Security-Auditing\\",\\"ProviderGuid\\":\\"{54849625-5478-4994-A5BA-3E3B0328C30D}\\",\\"Version\\":0,\\"Task\\":13826,\\"OpcodeValue\\":0,\\"RecordNumber\\":2145556331,\\"ProcessID\\":904,\\"ThreadID\\":7500,\\"Channel\\":\\"Security\\",\\"Message\\":\\"A member was added to a security-enabled global group.\\\\r\\\\n\\",\\"Category\\":\\"Security Group Management\\",\\"Opcode\\":\\"Info\\",\\"MemberName\\":\\"CN=Jane Doe,OU=Users,OU=Corp,DC=corp,DC=contoso,DC=com\\",\\"MemberSid\\":\\"S-1-5-21-1111111111-2222222222-3333333333-228292\\",\\"TargetUserName\\":\\"intune_Nodejs\\",\\"TargetDomainName\\":\\"CORP\\",\\"TargetSid\\":\\"S-1-5-21-1111111111-2222222222-3333333333-219028\\",\\"SubjectUserSid\\":\\"S-1-5-21-1111111111-2222222222-3333333333-179761\\",\\"SubjectUserName\\":\\"svc_admin\\",\\"SubjectDomainName\\":\\"CORP\\",\\"SubjectLogonId\\":\\"0x9ede9340\\",\\"PrivilegeList\\":\\"-\\",\\"EventReceivedTime\\":\\"2026-12-08 08:15:25\\",\\"SourceModuleName\\":\\"active_directory2\\",\\"SourceModuleType\\":\\"im_msvistalog\\"}"'
+_bp_inner_escaped = _bp_pasted.split(": ", 1)[1].strip()[1:-1]
+for _label, _text in (("as pasted (no outer braces)", _bp_pasted), ("with braces", "{" + _bp_pasted + "}"),
+                      ("Chronicle wrapper", '{"chronicle_log_type":"WINDOWS_AD",' + _bp_pasted + "}"),
+                      ("escaped inner text only", _bp_inner_escaped),
+                      ("clean inner JSON", json.dumps(json.loads(json.loads('"' + _bp_inner_escaped + '"'))))):
+    _r = mapper.parse(_text)
+    _c = _r["canonical"]
+    check(f"Bindplane/NXLog 4728 ({_label}) is read as a Windows Security Event",
+          _r["label"] == "Windows Security Event (NXLog / Bindplane)" and str(_c["event_id"]) == "4728"
+          and _c["user"] == "svc_admin" and _c["group"] == "intune_Nodejs" and _c["target_account"] == "Jane Doe"
+          and _c["member_dn"].startswith("CN=Jane Doe,OU=Users") and _c["host"] == "dc07.corp.contoso.com"
+          and _c["event_type"] == "A member was added to a security-enabled global group."
+          and _c["result"] == "AUDIT_SUCCESS")
+check("the forwarder's own fields (chronicle_log_type) are kept beside the event's",
+      mapper.parse('{"chronicle_log_type":"WINDOWS_AD",' + _bp_pasted + "}")["canonical"]["log_type"] == "WINDOWS_AD")
+_cut = mapper.parse(_bp_pasted[:900])
+check("a cut-off Bindplane paste still reads what's there, and doesn't guess the user from the group",
+      _cut["label"] == "Windows Security Event (NXLog / Bindplane)" and _cut["canonical"]["group"] == "intune_Nodejs"
+      and _cut["canonical"]["user"] == "" and _cut["canonical"]["event_type"].startswith("A member was added"))
+_tpl = "Account #source_user added the following account to the #group group. User Details: #target_account"
+check("the Rapid7-style group template fills from the Bindplane log",
+      fill_template(_tpl, mapper.parse(_bp_pasted)["canonical"])
+      == "Account svc_admin added the following account to the intune_Nodejs group. User Details: Jane Doe")
+
+
+def _nx(ev):
+    base = {"SourceName": "Microsoft-Windows-Security-Auditing", "Channel": "Security", "Hostname": "dc07",
+            "EventReceivedTime": "2026-12-08 08:15:25", "SourceModuleType": "im_msvistalog", "EventTime": "2026-12-08T08:15:24-08:00"}
+    return mapper.parse(json.dumps({"message": json.dumps(dict(base, **ev))}))["canonical"]
+
+
+_l = _nx({"EventID": 4624, "Message": "An account was successfully logged on.", "SubjectUserName": "DC07$",
+          "TargetUserName": "jdoe", "LogonType": "3", "IpAddress": "203.0.113.9", "WorkstationName": "WS-0142"})
+check("NXLog 4624: user is the account logging on (not the computer account), with source IP and logon type",
+      _l["user"] == "jdoe" and _l["src_ip"] == "203.0.113.9" and _l["logon_type"] == "3"
+      and _l["workstation"] == "WS-0142" and _l["group"] in (None, ""))
+_f = _nx({"EventID": 4625, "Message": "An account failed to log on.", "SubjectUserName": "-", "TargetUserName": "admin",
+          "IpAddress": "-", "SubStatus": "0xC000006A"})
+check("NXLog 4625: '-' values are blank", _f["user"] == "admin" and _f["src_ip"] == "" and _f["sub_status"] == "0xC000006A")
+_n = _nx({"EventID": 4720, "Message": "A user account was created.", "SubjectUserName": "adm_jsmith", "TargetUserName": "newuser1"})
+check("NXLog 4720: user is the admin, target_account the new account",
+      _n["user"] == "adm_jsmith" and _n["target_account"] == "newuser1")
+
+check("unwrap_embedded_json replaces the wrapper field with the event inside it",
+      unwrap_embedded_json({"message": '{"Message": "inner", "EventID": 1}', "log_id": "x"})
+      == ({"log_id": "x", "Message": "inner", "EventID": 1}, "message"))
+check("unwrap_embedded_json leaves ordinary text messages alone",
+      unwrap_embedded_json({"message": "User logged on", "id": 1}) == ({"message": "User logged on", "id": 1}, None))
+check("field spec 'path?guard' and 'path?!guard'",
+      get_field_value({"a": "1", "g": "x"}, "a?g") == "1" and get_field_value({"a": "1"}, "a?g") is None
+      and get_field_value({"a": "1"}, "a?!g") == "1" and get_field_value({"a": "1", "g": "x"}, "a?!g||literal:no") == "no")
 
 print("\nALL TESTS PASSED")

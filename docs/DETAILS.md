@@ -24,6 +24,7 @@ The in-depth companion to the [README](../README.md): how each feature works, th
 ### What you can paste
 
 - A single JSON object, a JSON array of objects, or newline-delimited JSON (one object per line).
+- **Logs wrapped by a forwarder.** NXLog, Bindplane, Fluent Bit and Rapid7 raw logs put the real event in a field like `"message"` as escaped JSON text (`"message": "{\"EventID\":4728,…}"`). That inner event is unwrapped and its fields replace the wrapper field, so profiles match on them. Pasting just the escaped text (`{\"EventID\"…`), or a cut-off copy, is unescaped automatically.
 - **Alert text with an Entities table**, as copied from a Sentinel / Defender incident page (`value<TAB>type` rows such as `2602:fad4:28::8bdc  Ip`, `Jane Doe  Account`; columns separated by a tab or 2+ spaces). Recognized types:
   - Ip, Account, Host, Url, File, FileHash, Mailbox, Dns, Process;
   - anything else listed goes under *other*.
@@ -92,6 +93,7 @@ Live spell-check runs on the **Analysis** box only (logs and JSON are full of le
 | `sentinel_device_network` | Device Network Events | Local/remote IP and port, protocol, initiating process, TLS/JA3/JA4 |
 | `sentinel_device_process` | Device Process Events | Process + parent, hashes, signature, account SID/UPN, logon ID |
 | `files_copied_to_usb` | Files Copied to USB | USB file copies; file names and folders aggregated across every pasted record (`all:` prefix) |
+| `nxlog_windows_security` | Windows Security Event (NXLog / Bindplane) | Windows Security events from NXLog (`im_msvistalog`), usually forwarded by Bindplane wrapped in `"message"`. Covers logons (4624/4625: user, source IP, logon type, workstation, status), process creation (4688), account changes (4720…) and group membership (4728/4732/4756: `#group`, the member's name from its DN). `user` is the person, never a computer account: the subject who acted, or for logons the account logging on. Also fills the Rapid7 AD names (`#source_user`, `#target_account`, `#group`, `#action`), so the same templates work for both |
 
 ---
 
@@ -119,10 +121,12 @@ An **Advanced: Raw JSON** toggle exposes the whole `field_mappings.json`.
 | `literal:Some Text` | A fixed value |
 | `pathA::transformA\|\|pathB::transformB` | Try each candidate in order; first non-empty wins |
 | `all:a.b` | Aggregate across every pasted record, joined as `a; b; c` |
+| `a.b?guard.path` | Use `a.b` only when `guard.path` has a value (e.g. `TargetUserName?MemberSid` = the group, only on group-membership events) |
+| `a.b?!guard.path` | Use `a.b` only when `guard.path` is **empty** |
 
 ### Transforms
 
-`domain_from_email`, `azure_result`, `windows_auth_event_label`, `windows_auth_result`, `flatten_name_value_pairs` (Name/Value array → `Name1=Value1; …`), `flatten_name_value_json_string` (same, for a JSON-encoded string), `join_list` (list → `a; b; c`). Add more in `TRANSFORMS` in `parser_core.py`.
+`domain_from_email`, `azure_result`, `windows_auth_event_label`, `windows_auth_result`, `flatten_name_value_pairs` (Name/Value array → `Name1=Value1; …`), `flatten_name_value_json_string` (same, for a JSON-encoded string), `join_list` (list → `a; b; c`), `dash_blank` (`-` / `N/A` → blank), `user_or_blank` (also blanks machine accounts ending in `$`), `first_line` (first line of a multi-line value such as a Windows event `Message`), `cn_from_dn` (`CN=Jane Doe,OU=…` → `Jane Doe`). Add more in `TRANSFORMS` in `parser_core.py`.
 
 ### Sharing
 

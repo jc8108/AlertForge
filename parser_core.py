@@ -125,6 +125,38 @@ def _join_list(value):
     return "" if value in (None, "") else str(value)
 
 
+def _dash_blank(value):
+    """Windows event logs use '-' (and sometimes 'N/A') for "no value"."""
+    if value is None:
+        return ""
+    v = str(value).strip()
+    return "" if v in ("-", "N/A", "n/a", "NULL", "null") else v
+
+
+def _user_or_blank(value):
+    """An account name, or blank when it's '-' or a machine account (ends
+    with '$'), so a fallback like 'SubjectUserName::user_or_blank||TargetUserName'
+    picks the person rather than the computer."""
+    v = _dash_blank(value)
+    return "" if v.endswith("$") else v
+
+
+def _first_line(value):
+    """First non-empty line, trimmed (e.g. a Windows event's Message)."""
+    for line in str(value or "").splitlines():
+        if line.strip():
+            return line.strip()
+    return ""
+
+
+def _cn_from_dn(value):
+    """'CN=Jane Doe,OU=Users,DC=corp,DC=contoso,DC=com' -> 'Jane Doe'
+    (an escaped comma inside the name is kept); anything else unchanged."""
+    v = _dash_blank(value)
+    m = re.match(r"^\s*CN=((?:\\,|[^,])+)", v, re.IGNORECASE)
+    return m.group(1).replace("\\,", ",").strip() if m else v
+
+
 TRANSFORMS = {
     "domain_from_email": _domain_from_email,
     "azure_result": _azure_result,
@@ -133,6 +165,10 @@ TRANSFORMS = {
     "flatten_name_value_pairs": _flatten_name_value_pairs,
     "flatten_name_value_json_string": _flatten_name_value_json_string,
     "join_list": _join_list,
+    "dash_blank": _dash_blank,
+    "user_or_blank": _user_or_blank,
+    "first_line": _first_line,
+    "cn_from_dn": _cn_from_dn,
 }
 
 CANONICAL_FIELDS = [
@@ -296,6 +332,15 @@ def get_field_value(data, spec):
             continue
         if candidate.startswith("literal:"):
             return candidate[len("literal:"):]
+        # 'path?guard' - use path only when the guard path has a value, e.g.
+        # 'TargetUserName?MemberSid' = the group name, only on group events;
+        # 'path?!guard' - only when the guard path has NO value.
+        if "?" in candidate:
+            candidate, guard = candidate.rsplit("?", 1)
+            negate = guard.startswith("!")
+            present = get_path(data, guard.lstrip("!").strip()) not in (None, "")
+            if present == negate:
+                continue
         if "::" in candidate:
             path, transform_name = candidate.split("::", 1)
         else:
@@ -452,6 +497,74 @@ def parse_json_blobs_verbose(raw_text):
     Windows path/command line's backslashes were escaped before
     parsing), 'wrapped' (braces were added back on), or 'scraped'
     (last-resort flat key:value scan)."""
+    raw_text = (raw_text or "").strip()
+    if not raw_text:
+        return [], None
+    objs, method = _parse_json_blobs_once(raw_text)
+    if (not objs or method == "scraped") and '\\"' in raw_text:
+        # A JSON log that is itself escaped text - e.g. just the inside of a
+        # forwarder's "message": "{\"EventID\":4728,...}" - or a cut-off
+        # paste of one. Unescape it and try again.
+        unescaped = _unescape_json_text(raw_text)
+        # A cut-off '"message": "{...' paste: drop the wrapper's key so the
+        # inner event is what gets read.
+        unescaped = re.sub(r'^\s*\{?\s*"?(?:' + "|".join(_EMBEDDED_JSON_KEYS) + r')"?\s*:\s*"?\s*(?=\{)', "",
+                           unescaped, flags=re.IGNORECASE)
+        objs2, method2 = _parse_json_blobs_once(unescaped)
+        if objs2 and (not objs or (method2 != "scraped") or len(objs2[0]) > len(objs[0])):
+            return objs2, "unescaped" if method2 is None else method2
+    return objs, method
+
+
+def _unescape_json_text(text):
+    """Undo one level of JSON string escaping (\\" -> ", \\\\ -> \\), with
+    or without surrounding quotes, tolerating a cut-off end."""
+    t = text.strip()
+    if t.startswith('"') and t.endswith('"') and len(t) > 1:
+        t = t[1:-1]
+    try:
+        return json.loads('"' + t + '"')
+    except (json.JSONDecodeError, ValueError):
+        return t.replace('\\"', '"').replace("\\\\", "\\")
+
+
+# Keys a log forwarder (NXLog, Bindplane, Rapid7 raw logs, Fluent Bit...)
+# wraps the real event in as a JSON-encoded string.
+_EMBEDDED_JSON_KEYS = ("message", "log", "body", "event", "raw", "data", "rawdata", "raw_data")
+
+
+def unwrap_embedded_json(obj):
+    """If `obj` carries the real event as JSON text in a wrapper field like
+    "message", parse it and put its fields at the top level in place of
+    the wrapper field. Returns (obj, unwrapped_key_or_None)."""
+    if not isinstance(obj, dict):
+        return obj, None
+    for key, value in obj.items():
+        if key.lower() not in _EMBEDDED_JSON_KEYS or not isinstance(value, str):
+            continue
+        text = value.strip()
+        if not text.startswith("{"):
+            continue
+        try:
+            inner = json.loads(text)
+        except json.JSONDecodeError:
+            inner_objs, _m = _parse_json_blobs_once(text)
+            inner = inner_objs[0] if inner_objs and _m != "scraped" else None
+        if not isinstance(inner, dict) or not inner:
+            continue
+        # The wrapper field is replaced by what it held (an inner "Message"
+        # must not lose to the outer "message"); the wrapper's other fields
+        # (timestamp, host, log_id...) win on any other clash.
+        merged = {k: v for k, v in obj.items() if k != key}
+        have = {k.lower() for k in merged}
+        for k, v in inner.items():
+            if k.lower() not in have:
+                merged[k] = v
+        return merged, key
+    return obj, None
+
+
+def _parse_json_blobs_once(raw_text):
     raw_text = (raw_text or "").strip()
     if not raw_text:
         return [], None
@@ -800,6 +913,10 @@ class FieldMapper:
                 "matched": False,
             }
 
+        unwrapped_key = None
+        for i, obj in enumerate(objs):
+            objs[i], key = unwrap_embedded_json(obj)
+            unwrapped_key = unwrapped_key or key
         data = objs[0]
         warnings = []
 
@@ -830,6 +947,13 @@ class FieldMapper:
                 "before parsing. Double check any path/command-line "
                 "fields below."
             )
+        elif repair_method == "unescaped":
+            warnings.append(
+                "The pasted log was escaped text (\\\" quotes, as it sits inside a "
+                "forwarder's message field) - unescaped automatically."
+            )
+        elif repair_method == "wrapped" and unwrapped_key:
+            pass   # just the outer braces of a forwarder wrapper - nothing to warn about
         elif repair_method == "wrapped":
             warnings.append(
                 "Pasted text was missing its outer { } braces (looks like "

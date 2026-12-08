@@ -75,6 +75,7 @@ API keys are stored in **Windows Credential Manager**, never in a file.
 
 - **Rapid7 InsightIDR:** ingress authentication (O365 / Entra ID sign-ins), Active Directory and O365 admin / inbox-rule events, endpoint process activity, virus alerts, web activity, Sysmon
 - **Microsoft Sentinel / Defender:** SigninLogs, AuditLogs, OfficeActivity, device process and network events, failed logons, USB file copies, malicious-link alerts
+- **Windows Security events via NXLog / Bindplane:** logons, process creation, account and group changes — even when the event arrives as escaped JSON inside `"message"`
 - **Anything else:** falls back to generic field matching — or add a profile in the **Mappings** tab
 
 ## Your data stays local
