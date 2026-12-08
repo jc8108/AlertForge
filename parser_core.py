@@ -126,11 +126,11 @@ def _join_list(value):
 
 
 def _dash_blank(value):
-    """Windows event logs use '-' (and sometimes 'N/A') for "no value"."""
+    """'-' / 'N/A' (Windows) and '?' / 'unset' / '(none)' (Linux auditd) mean "no value"."""
     if value is None:
         return ""
     v = str(value).strip()
-    return "" if v in ("-", "N/A", "n/a", "NULL", "null") else v
+    return "" if v in ("-", "N/A", "n/a", "NULL", "null", "?", "(none)", "unset", "4294967295") else v
 
 
 def _user_or_blank(value):
@@ -533,6 +533,122 @@ def _unescape_json_text(text):
 _EMBEDDED_JSON_KEYS = ("message", "log", "body", "event", "raw", "data", "rawdata", "raw_data")
 
 
+# --- Syslog / Linux auditd text (key=value) ---------------------------------
+_SYSLOG_5424_RE = re.compile(
+    r"^\s*<(?P<pri>\d{1,3})>\d\s+(?P<ts>\S+)\s+(?P<host>\S+)\s+(?P<app>\S+)\s+"
+    r"(?P<pid>\S+)\s+(?P<msgid>\S+)\s+(?P<sd>-|\[.*?\])\s?(?P<msg>.*)$", re.DOTALL)
+_SYSLOG_3164_RE = re.compile(
+    r"^\s*(?:<(?P<pri>\d{1,3})>)?(?P<ts>[A-Z][a-z]{2}\s+\d{1,2}\s+\d\d:\d\d:\d\d|\d{4}-\d\d-\d\dT\S+)\s+"
+    r"(?P<host>\S+)\s+(?P<app>[^\s:\[]+)(?:\[(?P<pid>\d+)\])?:\s?(?P<msg>.*)$", re.DOTALL)
+_KV_RE = re.compile(r"""(?<![\w.-])([A-Za-z_][\w.-]*)=("[^"]*"|'[^']*'|\S+)""")
+_AUDIT_ID_RE = re.compile(r"audit\((\d+(?:\.\d+)?):(\d+)\):?")
+_HEX_FIELDS = ("acct", "cmd", "proctitle", "comm", "exe", "name", "cwd", "data")
+_SSHD_RES = (
+    (re.compile(r"(?P<result>Failed|Accepted) (?P<method>\S+) for (?:invalid user )?(?P<user>\S+) "
+                r"from (?P<ip>\S+) port (?P<port>\d+)"), None),
+    (re.compile(r"Invalid user (?P<user>\S+) from (?P<ip>\S+)(?: port (?P<port>\d+))?"), "Invalid user"),
+    (re.compile(r"Disconnected from (?:authenticating |invalid )?user (?P<user>\S+) (?P<ip>\S+) port (?P<port>\d+)"),
+     "Disconnected"),
+)
+
+
+def _maybe_hex(key, value):
+    """auditd writes some values (acct, proctitle...) as hex when they
+    contain spaces or odd characters: 726F6F74 -> root."""
+    if key.lower() in _HEX_FIELDS and len(value) >= 4 and len(value) % 2 == 0 \
+            and re.fullmatch(r"[0-9A-F]+", value):
+        try:
+            return bytes.fromhex(value).decode("utf-8").replace("\x00", " ").strip()
+        except (ValueError, UnicodeDecodeError):
+            pass
+    return value
+
+
+def parse_kv_text(text):
+    """key=value pairs (Linux auditd, firewalls, CEF-like text) -> dict.
+    Quoted values are unquoted; a quoted value that itself holds pairs
+    (auditd's msg='op=... acct="x" res=failed') is opened up into the same
+    dict. auditd's upper-case name fields (UID="root", AUID="unset") are
+    kept as uid_name / auid_name so they don't hide the numeric uid."""
+    out = {}
+
+    def add(k, v):
+        if k in out:
+            if k.isupper() and k.lower() in {x.lower() for x in out}:
+                k = k.lower() + "_name"
+            if k in out:
+                return
+        elif k.isupper() and k.lower() in out:
+            k = k.lower() + "_name"
+        out[k] = v
+
+    for m in _KV_RE.finditer(text or ""):
+        key, raw = m.group(1), m.group(2)
+        quoted = raw[:1] in ('"', "'") and raw[-1:] == raw[:1] and len(raw) > 1
+        val = raw[1:-1] if quoted else raw
+        if key.lower() == "msg":
+            aid = _AUDIT_ID_RE.match(val)
+            if aid:
+                out.setdefault("audit_serial", aid.group(2))
+                try:
+                    out.setdefault("audit_time", datetime.fromtimestamp(
+                        float(aid.group(1)), timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z")
+                except (ValueError, OverflowError, OSError):
+                    pass
+                continue
+            if quoted and _KV_RE.search(val):
+                for k2, v2 in parse_kv_text(val).items():
+                    add(k2, v2)
+                out.setdefault("audit_msg", val)
+                continue
+        add(key, _maybe_hex(key, val) if not quoted else val)
+    return out
+
+
+def parse_syslog_text(text):
+    """A syslog line (RFC 5424 or BSD/3164 header) or bare key=value text
+    such as a Linux audit record -> dict, or None when it is neither.
+    Header fields become syslog_timestamp / syslog_host / syslog_app /
+    syslog_pid; key=value pairs in the message become their own fields;
+    sshd login lines get ssh_user / ssh_src_ip / ssh_port / ssh_result."""
+    if not isinstance(text, str) or not text.strip():
+        return None
+    text = text.strip()
+    out = {}
+    m = _SYSLOG_5424_RE.match(text) or _SYSLOG_3164_RE.match(text)
+    msg = text
+    if m:
+        g = m.groupdict()
+        out["syslog_timestamp"] = g["ts"]
+        out["syslog_host"] = g["host"]
+        out["syslog_app"] = g["app"]
+        if g.get("pid") and g["pid"] != "-":
+            out["syslog_pid"] = g["pid"]
+        if g.get("pri"):
+            pri = int(g["pri"])
+            out["syslog_facility"], out["syslog_severity"] = str(pri // 8), str(pri % 8)
+        msg = (g.get("msg") or "").strip()
+        out["syslog_message"] = msg
+    kv = parse_kv_text(msg)
+    if not m and len(kv) < 3:
+        return None
+    for k, v in kv.items():
+        out.setdefault(k, v)
+    if (out.get("syslog_app") or "").lower().startswith("sshd"):
+        for rx, result in _SSHD_RES:
+            sm = rx.search(msg)
+            if sm:
+                d = sm.groupdict()
+                out["ssh_user"], out["ssh_src_ip"] = d["user"], d["ip"]
+                if d.get("port"):
+                    out["ssh_port"] = d["port"]
+                out["ssh_result"] = d.get("result") or result
+                if d.get("method"):
+                    out["ssh_method"] = d["method"]
+                break
+    return out
+
+
 def unwrap_embedded_json(obj):
     """If `obj` carries the real event as JSON text in a wrapper field like
     "message", parse it and put its fields at the top level in place of
@@ -544,6 +660,12 @@ def unwrap_embedded_json(obj):
             continue
         text = value.strip()
         if not text.startswith("{"):
+            inner = parse_syslog_text(text)
+            if inner:
+                merged = {k: v for k, v in obj.items() if k != key}
+                have = {k.lower() for k in merged}
+                merged.update({k: v for k, v in inner.items() if k.lower() not in have})
+                return merged, key
             continue
         try:
             inner = json.loads(text)
@@ -894,6 +1016,11 @@ class FieldMapper:
         falls back to auto-detection with a warning explaining why.
         """
         objs, repair_method = parse_json_blobs_verbose(raw_text)
+        if not objs or repair_method == "scraped":
+            # A raw syslog / auditd line pasted on its own (no JSON around it).
+            _sys = parse_syslog_text(raw_text) if "\n" not in (raw_text or "").strip() else None
+            if _sys:
+                objs, repair_method = [_sys], "syslog"
         if not objs or (repair_method == "scraped" and parse_entity_table(raw_text)):
             alert = parse_alert_text(raw_text)
             if alert is not None:

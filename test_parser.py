@@ -6,6 +6,7 @@ import sqlite3
 import tempfile
 
 from parser_core import (
+    parse_kv_text, parse_syslog_text,
     DB, FieldMapper, fill_template, get_field_value, CANONICAL_FIELDS, INCIDENT_STATUSES, TRANSFORMS,
     find_unresolved_tag_spans, remove_unresolved_tags, sanitize_text, SANITIZE_CATEGORIES, SANITIZE_CATEGORY_LABELS,
     TEXT_TOOL_OPERATIONS, apply_text_tools,
@@ -2269,5 +2270,39 @@ check("unwrap_embedded_json leaves ordinary text messages alone",
 check("field spec 'path?guard' and 'path?!guard'",
       get_field_value({"a": "1", "g": "x"}, "a?g") == "1" and get_field_value({"a": "1"}, "a?g") is None
       and get_field_value({"a": "1"}, "a?!g") == "1" and get_field_value({"a": "1", "g": "x"}, "a?!g||literal:no") == "no")
+
+
+# Linux: auditd records and sshd syslog lines, raw or inside a forwarder's "message"
+_aud_raw = ('<158>1 2026-12-08T08:24:27.221778-08:00 lnxweb01 audispd 925 - - type=USER_AUTH '
+            'msg=audit(1796747067.220:560718): pid=1989306 uid=0 auid=4294967295 ses=4294967295 '
+            "msg='op=PAM:authentication grantors=? acct=\"jdoe\" exe=\"/usr/sbin/sshd\" hostname=10.0.250.136 "
+            "addr=10.0.250.136 terminal=ssh res=failed' UID=\"root\" AUID=\"unset\"")
+for _label, _text in (("raw line", _aud_raw),
+                      ("Chronicle wrapper", json.dumps({"chronicle_log_type": "LINUX_OS", "message": _aud_raw}))):
+    _r = mapper.parse(_text)
+    _c = _r["canonical"]
+    check(f"auditd USER_AUTH ({_label}) is read as a Linux Audit Event",
+          _r["label"] == "Linux Audit Event (auditd)" and _c["user"] == "jdoe" and _c["host"] == "lnxweb01"
+          and _c["src_ip"] == "10.0.250.136" and _c["process"] == "/usr/sbin/sshd" and _c["result"] == "failed"
+          and _c["event_type"] == "USER_AUTH" and _c["action"] == "PAM:authentication"
+          and _c["uid_name"] == "root" and _c["auid"] == "" and _c["event_id"] == "560718"
+          and _c["audit_time"] == "2026-12-08T16:24:27.220Z" and not _r["warnings"])
+check("Chronicle's log type is kept for Linux logs too",
+      mapper.parse(json.dumps({"chronicle_log_type": "LINUX_OS", "message": _aud_raw}))["canonical"]["log_type"] == "LINUX_OS")
+_bare = mapper.parse("type=USER_LOGIN msg=audit(1796747067.220:560719): pid=1 uid=0 auid=1000 ses=12 "
+                     "msg='op=login acct=726F6F74 exe=\"/usr/sbin/sshd\" hostname=? addr=203.0.113.9 terminal=sshd res=success'")
+check("a bare audit record (no syslog header) parses, and hex-encoded acct is decoded",
+      _bare["label"] == "Linux Audit Event (auditd)" and _bare["canonical"]["user"] == "root"
+      and _bare["canonical"]["src_ip"] == "203.0.113.9" and _bare["canonical"]["result"] == "success")
+_ssh = "Dec  8 08:24:27 lnxweb01 sshd[1989306]: Failed password for invalid user admin from 203.0.113.7 port 52144 ssh2"
+for _label, _text in (("raw line", _ssh), ("wrapped", json.dumps({"message": _ssh}))):
+    _r = mapper.parse(_text)
+    _c = _r["canonical"]
+    check(f"sshd failed password ({_label}) is read as Linux Syslog with user and source IP",
+          _r["label"] == "Linux Syslog" and _c["user"] == "admin" and _c["src_ip"] == "203.0.113.7"
+          and _c["src_port"] == "52144" and _c["result"] == "Failed" and _c["host"] == "lnxweb01")
+check("parse_kv_text unquotes values and opens up a nested msg='...'",
+      parse_kv_text("a=1 b=\"two words\" msg='c=3 d=\"x\"'") == {"a": "1", "b": "two words", "c": "3", "d": "x", "audit_msg": "c=3 d=\"x\""})
+check("plain prose isn't mistaken for a syslog/key=value log", parse_syslog_text("just some words here") is None)
 
 print("\nALL TESTS PASSED")

@@ -695,6 +695,80 @@
         "source_module": "SourceModuleName",
         "log_type": "chronicle_log_type||log_type"
       }
+    },
+    {
+      "id": "linux_auditd",
+      "label": "Linux Audit Event (auditd)",
+      "detect_keys": [
+        "type",
+        "auid",
+        "ses"
+      ],
+      "fields": {
+        "user": "acct::dash_blank||auid_name::dash_blank||uid_name::dash_blank||auid::dash_blank",
+        "domain": "",
+        "host": "syslog_host||node",
+        "src_ip": "addr::dash_blank||hostname::dash_blank",
+        "dst_ip": "",
+        "process": "exe::dash_blank||comm::dash_blank",
+        "cmdline": "proctitle::dash_blank||cmd::dash_blank",
+        "parent_process": "",
+        "parent_cmdline": "",
+        "timestamp": "syslog_timestamp||audit_time",
+        "event_id": "audit_serial",
+        "event_type": "type",
+        "result": "res::dash_blank||success::dash_blank",
+        "location": "",
+        "device_os": "",
+        "action": "op::dash_blank",
+        "account": "acct::dash_blank",
+        "remote_host": "hostname::dash_blank",
+        "terminal": "terminal::dash_blank",
+        "uid": "uid",
+        "uid_name": "uid_name::dash_blank",
+        "auid": "auid::dash_blank",
+        "auid_name": "auid_name::dash_blank",
+        "session": "ses::dash_blank",
+        "audit_pid": "pid",
+        "grantors": "grantors::dash_blank",
+        "key": "key::dash_blank",
+        "audit_time": "audit_time",
+        "source_app": "syslog_app",
+        "log_type": "chronicle_log_type||log_type"
+      }
+    },
+    {
+      "id": "linux_syslog",
+      "label": "Linux Syslog",
+      "detect_keys": [
+        "syslog_timestamp",
+        "syslog_host",
+        "syslog_app"
+      ],
+      "fields": {
+        "user": "ssh_user||user::dash_blank",
+        "domain": "",
+        "host": "syslog_host",
+        "src_ip": "ssh_src_ip||rhost::dash_blank||src::dash_blank",
+        "dst_ip": "",
+        "process": "syslog_app",
+        "cmdline": "",
+        "parent_process": "",
+        "parent_cmdline": "",
+        "timestamp": "syslog_timestamp",
+        "event_id": "",
+        "event_type": "syslog_app",
+        "result": "ssh_result",
+        "location": "",
+        "device_os": "",
+        "action": "syslog_message::first_line",
+        "auth_method": "ssh_method",
+        "src_port": "ssh_port",
+        "pid": "syslog_pid",
+        "severity": "syslog_severity",
+        "facility": "syslog_facility",
+        "log_type": "chronicle_log_type||log_type"
+      }
     }
   ],
   "generic_fallback": {
