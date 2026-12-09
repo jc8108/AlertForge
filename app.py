@@ -35,7 +35,7 @@ from parser_core import (
     find_unresolved_tag_spans, remove_unresolved_tags, sanitize_text, SANITIZE_CATEGORIES, SANITIZE_CATEGORY_LABELS,
     TEXT_TOOL_OPERATIONS, apply_text_tools, virustotal_url,
     find_misspelled_word_spans, spelling_suggestions,
-    parse_ai_sections, filled_fields_first, guess_text_tool, split_log_entries, check_output_before_copy,
+    parse_ai_sections, filled_fields_first, field_preview, guess_text_tool, split_log_entries, check_output_before_copy,
     AI_TEXT_ITEMS, normalize_template_import,
 )
 import ai_providers
@@ -1486,17 +1486,26 @@ class SOCNotesApp(tk.Tk):
         return dict(background=p["panel"], foreground=p["fg"], activebackground=p["select_bg"], activeforeground=p["fg"],
                     disabledforeground=p.get("muted", p["fg"]))
 
-    def _attach_entity_menu(self, tree, resolve):
+    def _attach_entity_menu(self, tree, resolve, extra=None):
+        """Right-click on a row: "Send to ..." items for its value.
+        `extra(menu, row)` may add items of its own first (returns True if
+        it added any)."""
         def on_right_click(event):
             row = tree.identify_row(event.y)
             if not row:
                 return
             tree.selection_set(row)
             entity = resolve(row)
-            if entity is None:
-                return
             menu = tk.Menu(self, tearoff=0, **self._menu_palette_kwargs())
-            if not self._add_entity_menu_items(menu, entity):
+            added = bool(extra and extra(menu, row))
+            if entity is not None:
+                if added:
+                    menu.add_separator()
+                if self._add_entity_menu_items(menu, entity):
+                    added = True
+                elif added:
+                    menu.delete("end")   # the separator - nothing came after it
+            if not added:
                 return
             try:
                 menu.tk_popup(event.x_root, event.y_root)
@@ -2176,7 +2185,8 @@ class SOCNotesApp(tk.Tk):
 
         fields_header = self._section_header(
             left, "Extracted Fields",
-            info="Click a value to copy it. Click VT next to an IP or hash to look it up on VirusTotal.",
+            info="Click a value to copy it. Double-click a row to see the whole value (scripts, long command lines). "
+                 "Click VT next to an IP or hash to look it up on VirusTotal.",
             pady=(4, 4),
         )
         self.ws_fields_title = fields_header.winfo_children()[0]
@@ -2199,7 +2209,8 @@ class SOCNotesApp(tk.Tk):
         # default browser. Row selection still happens too (this doesn't
         # replace the Treeview's own click handling).
         self.fields_tree.bind("<Button-1>", self._on_fields_tree_click)
-        self._attach_entity_menu(self.fields_tree, self._field_entity)
+        self.fields_tree.bind("<Double-1>", self._on_fields_tree_double_click)
+        self._attach_entity_menu(self.fields_tree, self._field_entity, extra=self._field_menu_extra)
 
         # ttk.Treeview can only style a whole ROW (via tags), never one
         # cell differently from the rest of that same row - so to make
@@ -2329,8 +2340,10 @@ class SOCNotesApp(tk.Tk):
             # gracefully - the color+underline+hand-cursor of the overlay
             # communicates "clickable" reliably instead.
             vt_text = "VT" if virustotal_url(value) else ""
+            # Long / multi-line values (a script block, a payload) show as
+            # one short line here; double-click the row for the full text.
             self.fields_tree.insert(
-                "", tk.END, iid=key, values=(field_label(key), value, vt_text),
+                "", tk.END, iid=key, values=(field_label(key), field_preview(value), vt_text),
                 tags=self._zebra_tags(i),
             )
         self.after_idle(self._sync_vt_overlays)
@@ -2468,6 +2481,93 @@ class SOCNotesApp(tk.Tk):
         self.clipboard_append(value)
         shown = value if len(value) <= 60 else value[:57] + "..."
         self.parse_status_var.set(f"Copied {field_label(key)} to clipboard: {shown}")
+
+    def _on_fields_tree_double_click(self, event):
+        key = self.fields_tree.identify_row(event.y)
+        if key and self.extracted.get(key):
+            self._open_value_viewer(field_label(key), self.extracted[key])
+
+    def _field_menu_extra(self, menu, key):
+        value = self.extracted.get(key, "")
+        if not value:
+            return False
+        menu.add_command(label="View full value",
+                         command=lambda: self._open_value_viewer(field_label(key), self.extracted.get(key, "")))
+        return True
+
+    def _open_value_viewer(self, title, value):
+        """A window showing one field's whole value - a PowerShell script
+        block, a long command line, a payload - with its line breaks and
+        indentation kept. Select part of it and right-click to send it to
+        Text Tools, search it, etc. (the usual text menu)."""
+        text = str(value or "").replace("\r\n", "\n").replace("\r", "\n")
+        p = THEMES[self.theme_name]
+        win = tk.Toplevel(self)
+        win.title(f"{title} - AlertForge")
+        win.configure(bg=p["bg"])
+        win.transient(self)
+        lines = text.count("\n") + 1
+        ttk.Label(win, text=f"{title}  -  {lines} line{'s' if lines != 1 else ''}, {len(text):,} characters. "
+                  "Select part of it and right-click for Text Tools / search.",
+                  style="Muted.TLabel", wraplength=600, justify="left").pack(anchor="w", padx=12, pady=(10, 4))
+        # Buttons are packed (at the bottom) before the text, so a big
+        # value can never push them out of the window.
+        row = ttk.Frame(win)
+        row.pack(side=tk.BOTTOM, fill=tk.X, padx=12, pady=(8, 12))
+        frame = ttk.Frame(win)
+        frame.pack(fill=tk.BOTH, expand=True, padx=12)
+        font = tkfont.Font(family=MONO_FAMILY, size=self.font_size)
+        box = tk.Text(frame, wrap="none", font=font, borderwidth=0,
+                      background=p["panel"], foreground=p["fg"], insertbackground=p["fg"],
+                      selectbackground=p["select_bg"], selectforeground=p["fg"], undo=False,
+                      tabs=(font.measure("    "),), tabstyle="wordprocessor")
+        ysb = ttk.Scrollbar(frame, orient=tk.VERTICAL, command=box.yview)
+        xsb = ttk.Scrollbar(frame, orient=tk.HORIZONTAL, command=box.xview)
+        box.configure(yscrollcommand=ysb.set, xscrollcommand=xsb.set)
+        box.grid(row=0, column=0, sticky="nsew")
+        ysb.grid(row=0, column=1, sticky="ns")
+        xsb.grid(row=1, column=0, sticky="ew")
+        frame.rowconfigure(0, weight=1)
+        frame.columnconfigure(0, weight=1)
+        box.insert("1.0", text)
+        # Read-only, but text can still be selected, copied and right-clicked.
+        box.bind("<Key>", lambda e: None if (e.state & 0x4 or e.keysym in (
+            "Left", "Right", "Up", "Down", "Prior", "Next", "Home", "End")) else "break")
+        for seq in ("<<Paste>>", "<<Cut>>", "<<Clear>>"):
+            box.bind(seq, lambda e: "break")
+
+        wrap_var = tk.BooleanVar(value=False)
+
+        def toggle_wrap():
+            box.configure(wrap="word" if wrap_var.get() else "none")
+            if wrap_var.get():
+                xsb.grid_remove()
+            else:
+                xsb.grid()
+
+        def copy_all():
+            self.clipboard_clear()
+            self.clipboard_append(text)
+            status.set("Copied the whole value.")
+
+        status = tk.StringVar(value="")
+        ttk.Button(row, text="Copy All", command=copy_all, style="Accent.TButton").pack(side=tk.LEFT)
+        ttk.Checkbutton(row, text="Wrap long lines", variable=wrap_var, command=toggle_wrap).pack(side=tk.LEFT, padx=10)
+        if hasattr(self, "texttool_input_text"):
+            ttk.Button(row, text="Send to Text Tools",
+                       command=lambda: (self._send_to_texttools(text), win.destroy())).pack(side=tk.LEFT)
+        ttk.Label(row, textvariable=status, style="Muted.TLabel").pack(side=tk.LEFT, padx=10)
+        ttk.Button(row, text="Close", command=win.destroy).pack(side=tk.RIGHT)
+        win.bind("<Escape>", lambda e: win.destroy())
+        longest = max((len(l.expandtabs(4)) for l in text.split("\n")), default=40)
+        width = min(int(self.winfo_width() * 0.9) or 1100, max(640, font.measure("x") * min(longest, 160) + 60))
+        height = min(int(self.winfo_height() * 0.85) or 720,
+                     max(300, font.metrics("linespace") * min(lines, 32) + 150))
+        win.geometry(f"{width}x{height}")
+        win.minsize(480, 260)
+        self._center_dialog_over_app(win)
+        box.focus_set()
+        return win
 
     def _ws_parse_raw(self, raw, override_label):
         """Parse one log's text; returns (result, status_text)."""

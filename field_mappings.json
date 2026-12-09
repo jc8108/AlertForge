@@ -635,6 +635,84 @@
       }
     },
     {
+      "id": "powershell_script_block",
+      "label": "PowerShell Script Block (4104)",
+      "detect_keys": [
+        "ScriptBlockText",
+        "ScriptBlockId"
+      ],
+      "fields": {
+        "user": "AccountName::dash_blank||UserID",
+        "domain": "Domain::dash_blank",
+        "host": "Hostname||Computer",
+        "src_ip": "",
+        "dst_ip": "",
+        "process": "Path::dash_blank",
+        "cmdline": "ScriptBlockText",
+        "parent_process": "",
+        "parent_cmdline": "",
+        "timestamp": "EventTime||TimeCreated",
+        "event_id": "EventID",
+        "event_type": "Category",
+        "result": "EventType",
+        "location": "",
+        "device_os": "",
+        "decoded_command": "ScriptBlockText::ps_encoded_command",
+        "urls_and_ips": "ScriptBlockText::urls_and_ips",
+        "script_path": "Path::dash_blank",
+        "script_block_id": "ScriptBlockId",
+        "script_part": "MessageNumber",
+        "script_parts_total": "MessageTotal",
+        "user_sid": "UserID",
+        "channel": "Channel",
+        "severity": "Severity",
+        "record_number": "RecordNumber",
+        "received_time": "EventReceivedTime",
+        "source_module": "SourceModuleName",
+        "log_type": "chronicle_log_type||log_type"
+      }
+    },
+    {
+      "id": "powershell_module_logging",
+      "label": "PowerShell Command (4103)",
+      "detect_keys": [
+        "ContextInfo",
+        "Payload"
+      ],
+      "fields": {
+        "user": "ContextInfo_fields.User||AccountName::dash_blank||UserID",
+        "domain": "Domain::dash_blank",
+        "host": "Hostname||Computer||ContextInfo_fields.HostName",
+        "src_ip": "",
+        "dst_ip": "",
+        "process": "ContextInfo_fields.HostApplication::program_from_cmdline",
+        "cmdline": "ContextInfo_fields.HostApplication",
+        "parent_process": "",
+        "parent_cmdline": "",
+        "timestamp": "EventTime||TimeCreated",
+        "event_id": "EventID",
+        "event_type": "ContextInfo_fields.CommandName||Category",
+        "result": "Severity",
+        "location": "",
+        "device_os": "",
+        "command_name": "ContextInfo_fields.CommandName",
+        "command_type": "ContextInfo_fields.CommandType",
+        "payload": "Payload",
+        "decoded_command": "ContextInfo_fields.HostApplication::ps_encoded_command",
+        "urls_and_ips": "Payload::urls_and_ips",
+        "script_name": "ContextInfo_fields.ScriptName::dash_blank",
+        "command_path": "ContextInfo_fields.CommandPath::dash_blank",
+        "connected_user": "ContextInfo_fields.ConnectedUser::dash_blank",
+        "user_sid": "UserID",
+        "channel": "Channel",
+        "severity": "Severity",
+        "record_number": "RecordNumber",
+        "received_time": "EventReceivedTime",
+        "source_module": "SourceModuleName",
+        "log_type": "chronicle_log_type||log_type"
+      }
+    },
+    {
       "id": "nxlog_windows_security",
       "label": "Windows Security Event (NXLog / Bindplane)",
       "detect_keys": [
@@ -693,7 +771,8 @@
         "received_time": "EventReceivedTime",
         "record_number": "RecordNumber",
         "source_module": "SourceModuleName",
-        "log_type": "chronicle_log_type||log_type"
+        "log_type": "chronicle_log_type||log_type",
+        "decoded_command": "CommandLine::ps_encoded_command"
       }
     },
     {

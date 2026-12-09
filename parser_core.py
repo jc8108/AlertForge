@@ -157,6 +157,60 @@ def _cn_from_dn(value):
     return m.group(1).replace("\\,", ",").strip() if m else v
 
 
+_PS_ENC_RE = re.compile(
+    r"(?:^|\s)[-/](?:e|ec|en|enc|enco|encod|encode|encoded|encodedc\w*|encodedcommand)\s+['\"]?([A-Za-z0-9+/=]{16,})",
+    re.IGNORECASE)
+
+
+def _ps_encoded_command(value):
+    """The decoded script from a PowerShell -EncodedCommand / -enc / -e
+    argument (Base64 of UTF-16LE text) found anywhere in the value, or ""
+    when there is none."""
+    m = _PS_ENC_RE.search(str(value or ""))
+    if not m:
+        return ""
+    b64 = m.group(1)
+    try:
+        raw = base64.b64decode(b64 + "=" * (-len(b64) % 4))
+        text = raw.decode("utf-16-le") if len(raw) % 2 == 0 else raw.decode("utf-8")
+    except (binascii.Error, ValueError, UnicodeDecodeError):
+        return ""
+    return text.replace("\x00", "").strip()
+
+
+def _program_from_cmdline(value):
+    """The program from a command line: 'powershell.exe -NoP -enc ...' ->
+    'powershell.exe', '"C:\\Program Files\\x.exe" /s' -> 'C:\\Program Files\\x.exe'."""
+    v = str(value or "").strip()
+    if not v:
+        return ""
+    if v[0] in "\"'":
+        end = v.find(v[0], 1)
+        return v[1:end] if end > 0 else v[1:]
+    m = re.match(r"(.+?\.(?:exe|com|bat|cmd|ps1))(?=\s|$)", v, re.IGNORECASE)
+    return m.group(1) if m else v.split()[0]
+
+
+_URL_IN_TEXT_RE = re.compile(r"\b(?:https?|ftp)://[^\s'\"<>()`]+", re.IGNORECASE)
+_IPV4_IN_TEXT_RE = re.compile(r"(?<![\d.])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?![\d.])")
+
+
+def _urls_and_ips(value):
+    """Every URL and IPv4 address written literally in a value (a script
+    block, a command line), each once, as 'a; b; c'."""
+    text = str(value or "")
+    found = []
+    for m in _URL_IN_TEXT_RE.finditer(text):
+        u = m.group(0).rstrip(".,;:")
+        if u not in found:
+            found.append(u)
+    for m in _IPV4_IN_TEXT_RE.finditer(text):
+        ip = m.group(0)
+        if ip not in found and not any(ip in u for u in found) and not ip.startswith(("0.", "127.", "255.")):
+            found.append(ip)
+    return "; ".join(found)
+
+
 TRANSFORMS = {
     "domain_from_email": _domain_from_email,
     "azure_result": _azure_result,
@@ -169,6 +223,9 @@ TRANSFORMS = {
     "user_or_blank": _user_or_blank,
     "first_line": _first_line,
     "cn_from_dn": _cn_from_dn,
+    "ps_encoded_command": _ps_encoded_command,
+    "urls_and_ips": _urls_and_ips,
+    "program_from_cmdline": _program_from_cmdline,
 }
 
 CANONICAL_FIELDS = [
@@ -649,6 +706,41 @@ def parse_syslog_text(text):
     return out
 
 
+def expand_powershell_context(obj):
+    """PowerShell module logging (event 4103) packs its details into one
+    'ContextInfo' text of 'Name = value' lines (Host Application, Command
+    Name, User, Script Name...). Adds them as ContextInfo_fields.HostApplication,
+    .CommandName, .User... so a profile can map each one."""
+    if not isinstance(obj, dict):
+        return obj
+    ctx_key = next((k for k in obj if k.lower() == "contextinfo"), None)
+    ctx = obj.get(ctx_key) if ctx_key else None
+    if not isinstance(ctx, str) or " = " not in ctx:
+        return obj
+    fields = {}
+    for line in ctx.splitlines():
+        name, sep, val = line.partition(" = ")
+        if sep and name.strip():
+            fields.setdefault(re.sub(r"\s+", "", name.strip()), val.strip())
+    if fields:
+        obj = dict(obj)
+        obj["ContextInfo_fields"] = fields
+    return obj
+
+
+def field_preview(value, limit=160):
+    """A value as one short line for a table cell: line breaks and runs of
+    spaces/tabs become single spaces, and a long or multi-line value is cut
+    with '...' and says how many lines it has."""
+    text = "" if value is None else str(value)
+    lines = [ln for ln in text.splitlines() if ln.strip()]
+    flat = re.sub(r"\s+", " ", text).strip()
+    if len(lines) <= 1 and len(flat) <= limit:
+        return flat
+    cut = flat if len(flat) <= limit else flat[:limit].rstrip() + "..."
+    return cut + (f"  ({len(lines)} lines)" if len(lines) > 1 else "")
+
+
 def unwrap_embedded_json(obj):
     """If `obj` carries the real event as JSON text in a wrapper field like
     "message", parse it and put its fields at the top level in place of
@@ -1043,6 +1135,7 @@ class FieldMapper:
         unwrapped_key = None
         for i, obj in enumerate(objs):
             objs[i], key = unwrap_embedded_json(obj)
+            objs[i] = expand_powershell_context(objs[i])
             unwrapped_key = unwrapped_key or key
         data = objs[0]
         warnings = []

@@ -46,6 +46,10 @@ This is where you work a single alert start to finish.
   offers to split them into tabs. Templates fill from the log you're
   viewing; Ask AI, Query > From Workspace and Save Incident include all of
   them, and a saved incident reopens with every tab.
+- Long values (a PowerShell script block, a long command line) show as one
+  shortened line in Extracted Fields. Double-click the row - or right-click >
+  View full value - to read it with its line breaks and indentation, copy
+  it, or send it (or a part you select) to Text Tools.
 - Analysis: type your free-form write-up of what you found. A #tag,
   {field}, or [field] placeholder typed here that isn't resolvable yet is
   highlighted in yellow too, same as in Ticket output below.
