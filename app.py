@@ -2185,7 +2185,7 @@ class SOCNotesApp(tk.Tk):
 
         fields_header = self._section_header(
             left, "Extracted Fields",
-            info="Click a value to copy it. Double-click a row to see the whole value (scripts, long command lines). "
+            info="Click a value to copy it. Right-click a row > View full value to read a long value (scripts, command lines). "
                  "Click VT next to an IP or hash to look it up on VirusTotal.",
             pady=(4, 4),
         )
@@ -2209,7 +2209,6 @@ class SOCNotesApp(tk.Tk):
         # default browser. Row selection still happens too (this doesn't
         # replace the Treeview's own click handling).
         self.fields_tree.bind("<Button-1>", self._on_fields_tree_click)
-        self.fields_tree.bind("<Double-1>", self._on_fields_tree_double_click)
         self._attach_entity_menu(self.fields_tree, self._field_entity, extra=self._field_menu_extra)
 
         # ttk.Treeview can only style a whole ROW (via tags), never one
@@ -2341,7 +2340,7 @@ class SOCNotesApp(tk.Tk):
             # communicates "clickable" reliably instead.
             vt_text = "VT" if virustotal_url(value) else ""
             # Long / multi-line values (a script block, a payload) show as
-            # one short line here; double-click the row for the full text.
+            # one short line here; right-click > View full value for the full text.
             self.fields_tree.insert(
                 "", tk.END, iid=key, values=(field_label(key), field_preview(value), vt_text),
                 tags=self._zebra_tags(i),
@@ -2481,11 +2480,6 @@ class SOCNotesApp(tk.Tk):
         self.clipboard_append(value)
         shown = value if len(value) <= 60 else value[:57] + "..."
         self.parse_status_var.set(f"Copied {field_label(key)} to clipboard: {shown}")
-
-    def _on_fields_tree_double_click(self, event):
-        key = self.fields_tree.identify_row(event.y)
-        if key and self.extracted.get(key):
-            self._open_value_viewer(field_label(key), self.extracted[key])
 
     def _field_menu_extra(self, menu, key):
         value = self.extracted.get(key, "")
