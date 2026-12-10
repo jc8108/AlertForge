@@ -163,8 +163,9 @@ Gives you ready-to-copy KQL (Sentinel / Defender) and LEQL (Rapid7) queries for 
    - right-click a value anywhere (a parsed field in Workspace, selected text, an Investigate result) → **Send to Query**;
    - type or paste a value at the top and press Enter. The type is detected; pick it from the dropdown if the guess is wrong (e.g. a plain name that is a host, not a user);
    - **From Workspace** adds every user, host, IP, hash, URL and domain from the log parsed in Workspace.
-2. Each value gets its own **tab** (up to 8; the oldest closes first). Click a tab to list every query that fits that value, already filled in. Only the selected value's queries are drawn, which keeps the tab quick with many values. **✕** closes a tab, and sending a value that's already there switches to its tab.
-3. **Show: All / KQL / LEQL** and **Filter** narrow the list. **Copy** (or double-click a query) copies it.
+2. Each value gets its own **tab** (up to 12; the oldest closes first). Click a tab to list every query that fits that value, already filled in. Only the selected value's queries are drawn, which keeps the tab quick with many values. **✕** closes a tab, and sending a value that's already there switches to its tab.
+3. **All N** — with two or more values of one kind (the IPs from a Sentinel entity table, say) an **All 3 IPs** tab comes first. Its queries test every value at once: KQL `IPAddress == "{ip}"` becomes `IPAddress in ("a", "b", "c")` (`=~` → `in~`, `has` → `has_any`, `!=` → `!in`); other operators become `(A startswith "a" or A startswith "b")`; `search "{value}"` becomes `search "a" or "b"`. LEQL `a = "{ip}"` becomes `a IN ["a", "b"]` and other operators `(a ICONTAINS "x" OR a ICONTAINS "y")`. A placeholder only one of the values fills (one email among plain names) is left unfilled, so a query never looks like it covers them all when it doesn't. **Send all N to Query** opens this tab.
+4. **Show: All / KQL / LEQL** and **Filter** narrow the list. **Copy** (or double-click a query) copies it.
 
 **Which queries are listed.** A query template is shown for a value when that value fills at least one of its placeholders (so a host-only query never appears for an IP):
 
@@ -285,7 +286,7 @@ Right-click a value in the parsed-field tables, any text box (the selection, or 
 | Action | For |
 |---|---|
 | Send to Query | Any value (text gets the keyword searches) |
-| Send all N to Query / Copy one per line | A field with several values, or a highlighted block that is an entity table or a list of IPs / emails / URLs / hashes (one per line or comma/semicolon separated). Each value gets its own Query tab, up to 12 |
+| Send all N to Query / Copy one per line | A field with several values, or a highlighted block that is an entity table or a list of IPs / emails / URLs / hashes (one per line or comma/semicolon separated). Each value gets its own Query tab, up to 12, plus an **All N** tab with every value in one query |
 | Send to Text Tools | Any highlighted text (any length, several lines too), and parsed fields that are text or URLs. Base64 (e.g. a PowerShell `-enc` payload) or URL-encoded text is decoded straight away |
 | Send to Investigate | IPs, emails, users, hosts, hashes, domains, URLs |
 | Copy value / Copy defanged | Any value / IPs, URLs, domains, emails |

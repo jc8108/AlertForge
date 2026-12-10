@@ -572,4 +572,36 @@ check("a highlighted list of IPs / emails (lines, commas or semicolons) splits i
       == ["203.0.113.5", "198.51.100.7", "bob@contoso.com"])
 check("a highlighted sentence is not a list", entities_in_text("User jdoe signed in from 203.0.113.5 and 198.51.100.7") == [])
 
+# --- one query for several values ---
+from alertforge.queries import fill_query_multi, queries_for_entities  # noqa: E402
+_ips = ["203.0.113.5", "2001:db8::1"]
+_mv = {"ip": _ips}
+check("several IPs: KQL == becomes in (...)",
+      fill_query_multi('T | where IPAddress == "{ip}"', _mv)[0] == 'T | where IPAddress in ("203.0.113.5", "2001:db8::1")')
+check("several IPs: =~ / has / != become in~ / has_any / !in",
+      fill_query_multi('A =~ "{ip}" and B has "{ip}" and C != "{ip}"', _mv)[0]
+      == 'A in~ ("203.0.113.5", "2001:db8::1") and B has_any ("203.0.113.5", "2001:db8::1") and C !in ("203.0.113.5", "2001:db8::1")')
+check("several values: other KQL operators are or-ed, keeping text around the placeholder",
+      fill_query_multi('| where U startswith "{username}@"', {"username": ["jdoe", "asmith"]})[0]
+      == '| where (U startswith "jdoe@" or U startswith "asmith@")')
+check("several values: KQL search lists them",
+      fill_query_multi('search "{value}"', {"value": _ips})[0] == 'search "203.0.113.5" or "2001:db8::1"')
+check("several IPs: LEQL = becomes IN [...]",
+      fill_query_multi('where(source_ip = "{ip}") groupby(account)', _mv, "leql")[0]
+      == 'where(source_ip IN ["203.0.113.5", "2001:db8::1"]) groupby(account)')
+check("several users: LEQL ICONTAINS is OR-ed, without doubling where(...)'s brackets",
+      fill_query_multi('where(account ICONTAINS "{username}")', {"username": ["jdoe", "asmith"]}, "leql")[0]
+      == 'where(account ICONTAINS "jdoe" OR account ICONTAINS "asmith")'
+      and fill_query_multi('where(account ICONTAINS #username AND result != "SUCCESS")',
+                           {"username": ["jdoe", "asmith"]}, "leql")[0]
+      == 'where((account ICONTAINS "jdoe" OR account ICONTAINS "asmith") AND result != "SUCCESS")')
+check("one value in the list fills as usual; an unhandled spot is left and reported",
+      fill_query_multi('A == "{ip}"', {"ip": ["1.2.3.4"]})[0] == 'A == "1.2.3.4"'
+      and fill_query_multi('let x = strcat("{ip}", "/32");', _mv)[2] == ["{ip}"])
+_tm = [{"label": "Mail", "syntax": "kql", "body": 'E | where Sender =~ "{email}"'},
+       {"label": "Acct", "syntax": "kql", "body": 'L | where AccountName =~ "{username}"'}]
+_found = {t["label"]: q for t, q, _m in queries_for_entities(_tm, EntityType.USER, ["jdoe@contoso.com", "Jane Doe"])}
+check("All-values queries skip a placeholder only one value has (one email among names)",
+      "Mail" not in _found and _found["Acct"] == 'L | where AccountName in~ ("jdoe", "Jane Doe")')
+
 print("\nALL TESTS PASSED")

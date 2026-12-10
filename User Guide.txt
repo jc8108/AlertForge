@@ -142,6 +142,10 @@ hash, domain or URL.
   gets its own tab under the Look up box (e.g. the user and their sign-in
   IP); click a tab to see its queries. Remove one with its x, or Clear All.
   Sending a value that already has a tab just switches to it.
+- Two or more of the same kind (e.g. the IPs from a Sentinel entity
+  table)? An "All 3 IPs" tab appears first: one query per template that
+  checks every value at once (IPAddress in ("a", "b", "c")). Right-click
+  an entity table > Send all N to Query opens it.
 - Show All / KQL / LEQL, or type in Filter (e.g. "signin") to narrow the
   list. Click Copy (or double-click the query) to copy it.
 - LEQL labels name the Rapid7 log set to run the query against, in

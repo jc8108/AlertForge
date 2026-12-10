@@ -4,6 +4,7 @@ Newest version at the top. One short line per change — no need for detail,
 just enough for the team (and future you) to know what's different.
 
 ## Unreleased
+- Query: with two or more values of one kind (e.g. a Sentinel entity table's IPs) an "All N" tab lists each query once, testing every value (KQL in / in~ / has_any or or-ed tests; LEQL IN [...] or OR-ed tests). Send all N to Query opens it.
 - New log profiles: PowerShell Script Block (4104) and PowerShell Command (4103). The script block is kept whole; URLs/IPs written in a script and any -EncodedCommand are pulled out into their own fields; 4103's ContextInfo is split into Host Application, Command Name, User and more.
 - Workspace: long or multi-line field values show as one shortened line; right-click the row > View full value to read the whole value with its formatting, copy it or send it to Text Tools.
 - New log profiles: Linux Audit Event (auditd) and Linux Syslog. Syslog lines and key=value text are parsed whether pasted raw or inside a forwarder's "message" (Chronicle LINUX_OS); auditd's nested msg='...' is opened up, hex values decoded, and sshd login lines give user, source IP, port and result.

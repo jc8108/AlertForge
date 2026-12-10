@@ -192,3 +192,114 @@ def queries_for_entity(templates, etype: str, value: str, other_fields=()):
         if used:
             out.append((t, filled, missing))
     return out
+
+
+# --- One query for several values (an entity table's IPs, a list of users) ---
+
+_PH = r"(?:\{\w+\}|(?<![\w&])#[A-Za-z]\w*)"
+_COMPARISON_RE = re.compile(
+    r"(?P<field>[A-Za-z_][\w.]*(?:\([^()\"'\n]*\))?)(?P<sp1>\s*)"
+    r"(?P<op>==|=~|!=|!~|=|\bhas_cs\b|\bhas\b|\bcontains_cs\b|\bcontains\b|\bstartswith\b|\bendswith\b"
+    r"|\bICONTAINS\b|\bCONTAINS\b|\bSTARTS-WITH\b|\bENDS-WITH\b)(?P<sp2>\s*)"
+    r"(?:(?P<q>[\"'])(?P<pre>[^\"'\n{#]*)(?P<ph>" + _PH + r")(?P<post>[^\"'\n{#]*)(?P=q)"
+    r"|(?P<bare>" + _PH + r")(?=[\s),\]]|$))",
+    re.IGNORECASE)
+_KQL_LIST_OPS = {"==": "in", "=~": "in~", "!=": "!in", "!~": "!in~", "has": "has_any"}
+
+
+def _ph_name(token):
+    return token[1:-1] if token.startswith("{") else token[1:]
+
+
+def entity_values_multi(etype: str, values) -> dict:
+    """Placeholder -> [value, ...] for several values of one kind, each
+    derived value once, in the order given."""
+    out = {}
+    for v in values:
+        for key, val in entity_values(etype, v).items():
+            if val and val not in out.setdefault(key, []):
+                out[key].append(val)
+    return out
+
+
+def fill_query_multi(body: str, values: dict, syntax: str = "kql"):
+    """Like fill_query_parts, but `values` maps each placeholder to a LIST.
+    A comparison on a placeholder with several values becomes one test
+    over all of them:
+        KQL   A == "{ip}"  -> A in ("1.1.1.1", "2.2.2.2")      (=~ -> in~, has -> has_any)
+              A startswith "{host}" -> (A startswith "x" or A startswith "y")
+        LEQL  a = "{ip}"   -> a IN ["1.1.1.1", "2.2.2.2"]
+              a ICONTAINS "{username}" -> (a ICONTAINS "x" OR a ICONTAINS "y")
+    A placeholder with one value is filled as usual. One with several
+    values that isn't in a comparison it can rewrite is left in place and
+    reported missing, like any other placeholder it can't fill.
+    Returns (filled_query, used, missing)."""
+    body = body or ""
+    leql = (syntax or "").lower() == "leql"
+    multi = {k: v for k, v in values.items() if len(v) > 1}
+    single = {k: v[0] for k, v in values.items() if len(v) == 1}
+    used = 0
+
+    def rewrite(m):
+        nonlocal used
+        token = m.group("ph") or m.group("bare")
+        key = placeholder_key(_ph_name(token))
+        if key not in multi:
+            return m.group(0)
+        used += 1
+        field, op = m.group("field"), m.group("op")
+        q = m.group("q") or '"'
+        pre, post = m.group("pre") or "", m.group("post") or ""
+        bare_numbers = m.group("bare") and all(_NUMBER_RE.fullmatch(v) for v in multi[key])
+        items = [(pre + v + post) if bare_numbers else q + _escape(pre + v + post, q) + q for v in multi[key]]
+        negated = op.startswith("!")
+        if leql:
+            if op == "=":
+                return f"{field} IN [{', '.join(items)}]"
+            join = " AND " if negated else " OR "
+        else:
+            listed = _KQL_LIST_OPS.get(op.lower())
+            if listed:
+                return f"{field} {listed} ({', '.join(items)})"
+            join = " and " if negated else " or "
+        sp1, sp2 = m.group("sp1"), m.group("sp2")
+        expanded = join.join(f"{field}{sp1}{op}{sp2}{it}" for it in items)
+        # Already the whole of a (...) - e.g. LEQL where(...) - needs no more brackets.
+        if m.start() > 0 and body[m.start() - 1] == "(" and body[m.end():m.end() + 1] == ")":
+            return expanded
+        return "(" + expanded + ")"
+
+    body = _COMPARISON_RE.sub(rewrite, body)
+
+    if not leql:
+        # KQL: search "{value}" -> search "a" or "b"
+        def search_sub(m):
+            nonlocal used
+            key = placeholder_key(_ph_name(m.group(2)))
+            if key not in multi:
+                return m.group(0)
+            used += 1
+            return m.group(1) + " or ".join('"' + _escape(v, '"') + '"' for v in multi[key])
+        body = re.sub(r'(\bsearch\s+)"(' + _PH + r')"', search_sub, body, flags=re.IGNORECASE)
+
+    filled, used_single, missing = fill_query_parts(body, single)
+    return filled, used + used_single, missing
+
+
+def queries_for_entities(templates, etype: str, values):
+    """[(template, filled_query, missing)] for every template that several
+    values of one kind (e.g. all the IPs from an alert's entity table)
+    fill, with each comparison testing all of them at once."""
+    values = list(values)
+    vals = entity_values_multi(etype, values)
+    if len(values) > 1:
+        # Something only one of the values has (one user with an email
+        # address among plain names) would make a query that looks like
+        # it covers them all but doesn't - leave those out.
+        vals = {k: v for k, v in vals.items() if len(v) > 1}
+    out = []
+    for t in templates:
+        filled, used, missing = fill_query_multi(t.get("body", ""), vals, t.get("syntax", "kql"))
+        if used:
+            out.append((t, filled, missing))
+    return out

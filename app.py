@@ -44,7 +44,7 @@ from alertforge.api import Plugin
 from alertforge.builtin import BUILTIN_PLUGINS
 from alertforge.entities import (Entity, EntityType, detect_entity, entities_from_field, entities_in_text,
                                  entity_from_field, text_entity)
-from alertforge.queries import queries_for_entity
+from alertforge.queries import queries_for_entity, queries_for_entities
 from alertforge.registry import PluginRegistry
 
 
@@ -1444,6 +1444,8 @@ class SOCNotesApp(tk.Tk):
         for ent in typed[:self.QUERY_MAX_ENTITIES]:
             self._query_add_entity(ent, render=False)
         self.query_active = self._query_key(typed[0])
+        if len(self._query_group(typed[0].type)) > 1:
+            self.query_active = self._query_group_key(typed[0].type)   # all of them in one query
         self._show_tab_by_id("query")
         self._query_render()
         if len(typed) > self.QUERY_MAX_ENTITIES:
@@ -3640,6 +3642,23 @@ class SOCNotesApp(tk.Tk):
             self._query_render()
         return True
 
+    # Two or more values of one kind (the IPs from an entity table...) also
+    # get an "All N" tab: the same queries, each testing every value at once.
+    _QUERY_ALL = "__all__"
+    _QUERY_PLURALS = {EntityType.IP: "IPs", EntityType.USER: "users", EntityType.HOST: "hosts",
+                      EntityType.EMAIL: "emails", EntityType.HASH: "hashes", EntityType.URL: "URLs",
+                      EntityType.DOMAIN: "domains", EntityType.TEXT: "values"}
+
+    def _query_group(self, etype):
+        return [e for e in self.query_entities if e.type == etype]
+
+    def _query_group_key(self, etype):
+        return (self._QUERY_ALL, etype)
+
+    def _query_select_group(self, etype):
+        self.query_active = self._query_group_key(etype)
+        self._query_render()
+
     def _query_select(self, entity):
         self.query_active = self._query_key(entity)
         self._query_render()
@@ -3730,8 +3749,18 @@ class SOCNotesApp(tk.Tk):
             return
         p = THEMES[self.theme_name]
         self.query_canvas.configure(background=p["bg"])
+        group_types = []
+        for e in self.query_entities:
+            if e.type not in group_types and len(self._query_group(e.type)) > 1:
+                group_types.append(e.type)
+        active_group = None
+        if self.query_active and self.query_active[0] == self._QUERY_ALL:
+            if self.query_active[1] in group_types:
+                active_group = self.query_active[1]
+            else:
+                self.query_active = None
         active = next((e for e in self.query_entities if self._query_key(e) == self.query_active), None)
-        if active is None and self.query_entities:
+        if active is None and active_group is None and self.query_entities:
             active = self.query_entities[-1]
             self.query_active = self._query_key(active)
 
@@ -3740,6 +3769,11 @@ class SOCNotesApp(tk.Tk):
             child.destroy()
         chips._items = []
         short_label = {EntityType.IP: "IP", EntityType.EMAIL: "Email", EntityType.HASH: "Hash"}
+        for etype in group_types:
+            btn = ttk.Button(chips, text=f"All {len(self._query_group(etype))} {self._QUERY_PLURALS.get(etype, 'values')}",
+                             style="ChipOn.TButton" if etype == active_group else "Chip.TButton",
+                             command=lambda t=etype: self._query_select_group(t))
+            chips.add(btn, padx=(0, 6), pady=(0, 4))
         for ent in self.query_entities:
             on = ent is active
             tab = ttk.Frame(chips)
@@ -3755,6 +3789,9 @@ class SOCNotesApp(tk.Tk):
         for child in frame.winfo_children():
             child.destroy()
         self.query_canvas.yview_moveto(0)
+        if active_group is not None:
+            self._query_render_group(frame, active_group, p)
+            return
         if active is None:
             ttk.Label(
                 frame, style="Muted.TLabel", justify="left", wraplength=640, padding=(4, 12),
@@ -3771,6 +3808,31 @@ class SOCNotesApp(tk.Tk):
         ttk.Label(head, text=f"{active.label}: {active.value}", style="Section.TLabel").pack(side=tk.LEFT)
         ttk.Label(head, text=f"{len(found)} quer{'y' if len(found) == 1 else 'ies'}",
                   style="Muted.TLabel").pack(side=tk.LEFT, padx=(10, 0))
+        if not found:
+            ttk.Label(frame, style="Muted.TLabel", padding=(4, 2),
+                      text="No queries for this kind of value with the current filter.").pack(anchor="w")
+        for tmpl, filled, missing in found:
+            self._query_card(frame, tmpl, filled, p, missing)
+        self.query_status_var.set("Review each query before running it.")
+
+    def _query_render_group(self, frame, etype, p):
+        group = self._query_group(etype)
+        syntax = self.query_syntax_filter_var.get()
+        rows = self.db.list_query_templates(syntax=None if syntax == "all" else syntax)
+        rows.sort(key=lambda r: (r["syntax"] != "kql", r["id"]))
+        found = queries_for_entities(rows, etype, [e.value for e in group])
+        needle = self.query_text_filter_var.get().strip().lower()
+        if needle:
+            found = [f for f in found if needle in f[0]["label"].lower() or needle in f[1].lower()]
+        head = ttk.Frame(frame)
+        head.pack(fill=tk.X, pady=(6, 2))
+        ttk.Label(head, text=f"All {len(group)} {self._QUERY_PLURALS.get(etype, 'values')}",
+                  style="Section.TLabel").pack(side=tk.LEFT)
+        ttk.Label(head, text=f"{len(found)} quer{'y' if len(found) == 1 else 'ies'}",
+                  style="Muted.TLabel").pack(side=tk.LEFT, padx=(10, 0))
+        values = ", ".join(e.value for e in group)
+        ttk.Label(frame, style="Muted.TLabel", wraplength=900, justify="left", padding=(4, 0, 4, 2),
+                  text=("Each query below checks all of these at once: " + values)[:600]).pack(anchor="w")
         if not found:
             ttk.Label(frame, style="Muted.TLabel", padding=(4, 2),
                       text="No queries for this kind of value with the current filter.").pack(anchor="w")
